@@ -62,7 +62,7 @@ final class MeterModel {
     static func db(_ x: Float) -> Float { x > 0.0000316 ? 20 * log10f(x) : -90 }
 
     /// CPU use of the whole app, in percent of one core.
-    static func processCPUUsage() -> Double {
+    nonisolated static func processCPUUsage() -> Double {
         var list: thread_act_array_t?, count: mach_msg_type_number_t = 0
         guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS, let list else { return 0 }
         defer { vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)), vm_size_t(Int(count) * MemoryLayout<thread_t>.stride)) }
