@@ -43,12 +43,14 @@ enum DelayAnalysis {
         return (Int(at), a > 0 && b > 0 ? Double(best) / Double(a * b).squareRoot() : 0)
     }
 
-    static func compare(original: [Float], played: [Float], limit: Int, window: Int = 8192) -> Outcome {
+    /// The played sound may also seem to come up to `lead` frames early: macOS hands out the sound of each process in
+    /// blocks of its own, and on a very short route that uncertainty is larger than the delay.
+    static func compare(original: [Float], played: [Float], limit: Int, lead: Int = 2048, window: Int = 8192) -> Outcome {
         var out = Outcome()
         let count = min(original.count, played.count), piece = 64
-        var from = 0
+        var from = lead
         while from + window + limit <= count {
-            let (shift, match) = delay(of: played[from..<from + window + limit], from: original[from..<from + window], limit: limit)
+            let (found, match) = delay(of: played[from - lead..<from + window + limit], from: original[from..<from + window], limit: limit + lead), shift = found - lead
             if match > 0.5 { out.delays.append(shift) }
             let a = original[from..<from + window], b = played[from + shift..<from + shift + window], power = vDSP.sumOfSquares(a)
             // The gain between the two, so that only the shape is compared.
@@ -112,7 +114,10 @@ final class LatencyTest: @unchecked Sendable {
         var results: [LatencyResult] = []
         for (i, s) in setups.enumerated() {
             progress(Double(i) / Double(setups.count + 2), "\(s.route.title), \(s.frames) frames")
-            results.append(try measure(s, plan, seconds: shortRun))
+            let r = try measure(s, plan, seconds: shortRun)
+            // The standard route comes first. If nothing at all can start, the other routes cannot either.
+            if i == 0, r.usedFrames == 0, engine.currentInfo().state != .active { throw SonoraError("macOS has not let SONORA listen yet. If it is asking for permission, choose Allow. Otherwise allow SONORA under System Settings → Privacy & Security → Screen & System Audio Recording. Then measure again.") }
+            results.append(r)
         }
         // The fastest clean one has to stay clean for longer. If it does not, the next one gets its chance.
         var best: LatencyResult?
@@ -236,7 +241,7 @@ final class LatencyTest: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         var lines = ["SONORA latency report", "Version \(version) · \(Date().formatted(date: .abbreviated, time: .shortened))", "Mac \(sysctl("hw.model")), \(sysctl("machdep.cpu.brand_string")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                      "Output \(d.name) (\(d.transport.name)), \(f(d.sampleRate / 1000)) kHz, reported device latency \(d.latencyFrames) frames", "Other apps were playing sound: \(otherSound ? "yes" : "no")", "",
-                     "Heard: delay SONORA adds, measured in the audio. Planned: the same delay according to macOS. The larger of the two counts. Damaged: pieces of 64 frames that differ from the original.", ""]
+                     "Heard: delay SONORA adds, measured in the audio. Planned: the same delay according to macOS. Heard can be off by about one buffer, so the larger of the two counts. Damaged: pieces of 64 frames that differ from the original.", ""]
         lines.append([pad("Route", 9), pad("Buffer", 12), pad("Heard ms", 22), pad("Planned ms", 12), pad("Span frames", 16), pad("Gaps", 6), pad("Late", 6), pad("Damaged", 14), pad("Load avg/peak", 16), "Result"].joined())
         for r in results {
             var row = pad(r.setup.route.rawValue, 9) + pad(r.usedFrames == 0 || r.usedFrames == r.setup.frames ? "\(r.setup.frames)" : "\(r.setup.frames) → \(r.usedFrames)", 12)

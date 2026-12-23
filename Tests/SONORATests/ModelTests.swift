@@ -107,6 +107,7 @@ final class ModelTests: XCTestCase {
     func testDelayAnalysis() {
         let x = noise(48000), late = [Float](repeating: 0, count: 1147) + x.dropLast(1147).map { $0 * 0.5 }
         let clean = DelayAnalysis.compare(original: x, played: late, limit: 12000); XCTAssertEqual(Set(clean.delays), [1147]); XCTAssertEqual(clean.damaged, 0); XCTAssertGreaterThan(clean.compared, 100)
+        let early = Array(x.dropFirst(300)) + [Float](repeating: 0, count: 300), ahead = DelayAnalysis.compare(original: x, played: early, limit: 12000); XCTAssertEqual(Set(ahead.delays), [-300]); XCTAssertEqual(ahead.damaged, 0)
         var hole = late; for i in 9000..<9064 { hole[i] = 0 }; let found = DelayAnalysis.compare(original: x, played: hole, limit: 12000).damaged; XCTAssertTrue((1...2).contains(found), "\(found)")
         XCTAssertTrue(DelayAnalysis.compare(original: x, played: [Float](repeating: 0, count: 48000), limit: 12000).delays.isEmpty)
     }

@@ -174,7 +174,8 @@ final class SystemAudioTests: XCTestCase {
         let hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 90, rate: 48000).write(to: hiss); let a = try play(hiss); apply()
         for frames in [128, 64] {
             startActive(.init(bufferFrames: frames, route: .stream)); let ears = try listen([a, own()]); Thread.sleep(forTimeInterval: 1); let before = engine.stats(), r = ears.record(25), after = engine.stats(), c = DelayAnalysis.compare(original: r[0], played: r[1], limit: 12000)
-            print("MEASURED direct route, \(frames) frames, 25 s: planned \(String(format: "%.1f", engine.currentInfo().addedMs)) ms, damaged \(c.damaged) of \(c.compared), timestamp jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), load \(String(format: "%.1f", after.load * 100)) %, delays \(Set(c.delays).sorted())")
+            func peak(_ x: [Float]) -> String { String(format: "%.4f", x.map(abs).max() ?? 0) }
+            print("MEASURED direct route, \(frames) frames, 25 s: planned \(String(format: "%.1f", engine.currentInfo().addedMs)) ms, damaged \(c.damaged) of \(c.compared), timestamp jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), load \(String(format: "%.1f", after.load * 100)) %, delays \(Set(c.delays).sorted()), peak level \(peak(r[0])) in, \(peak(r[1])) out")
             XCTAssertLessThan(Double(c.damaged), Double(c.compared) * 0.01); ears.stop(); engine.stopNow()
         }
     }

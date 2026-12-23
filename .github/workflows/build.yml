@@ -117,8 +117,11 @@ jobs:
         if: always()
         run: |
           mkdir -p "$OUT/shots"
-          SONORA_DATA_DIR="$(mktemp -d)" /Applications/SONORA.app/Contents/MacOS/SONORA >/dev/null 2>&1 &
-          say -o /tmp/say.aiff "one two three four five six seven eight nine ten one two three four five six seven eight nine ten" && (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
+          swiftc -O scripts/ci-allow.swift -o /tmp/ci-allow
+          say -o /tmp/say.aiff "one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten"
+          open -n --env SONORA_DATA_DIR="$(mktemp -d)" /Applications/SONORA.app
+          { /tmp/ci-allow "the packaged app"; } 2>&1 | tee "$OUT/permission.txt"
+          (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
           scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
       - name: Publish report

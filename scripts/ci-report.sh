@@ -9,6 +9,7 @@ section kernel; tail -n 25 "$OUT/kernel.txt" >> "$R" 2>&1; grep -E "passed|ERROR
 section compile; grep -E "error:|\*\* " "$OUT/compile.txt" 2>/dev/null | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -150 >> "$R"; grep -E "warning:" "$OUT/compile.txt" 2>/dev/null | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -60 >> "$R"
 section unit; grep -E "error:|MEASURED|Executed|\*\* |Crash|crash" "$OUT/unit.txt" 2>/dev/null | sed "s#$GITHUB_WORKSPACE/##" | head -120 >> "$R"
 section screenshots; grep MEASURED "$OUT/screenshots.txt" >> "$R" 2>/dev/null; tail -n 20 "$OUT/screenshots.txt" >> "$R" 2>/dev/null
+section permission; cat "$OUT/permission.txt" >> "$R" 2>/dev/null
 section audio; grep -E "error:|MEASURED|Executed|Test Case.*(passed|failed|skipped)|\*\* |ci-audio|rash" "$OUT/audio.txt" 2>/dev/null | sed "s#$GITHUB_WORKSPACE/##" | head -150 >> "$R"
 section dmg; tail -n 25 "$OUT/dmg.txt" >> "$R" 2>/dev/null
 section files
