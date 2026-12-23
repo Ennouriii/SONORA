@@ -16,7 +16,7 @@ A tone is played by Apple's `afplay`. The test listens to the player and to SONO
 | Added delay, 512-frame buffer (default) | 65.5 ms scheduled by macOS, click heard after 78 ms |
 | Added delay, 128-frame buffer | 49.5 ms scheduled by macOS, click heard after 54 to 64 ms |
 | CPU in the background | 1.0 to 1.4 % of one core, 64 MB |
-| CPU with the main window open | About 14 % of one core (no graphics hardware in this machine) |
+| CPU with the main window open | 14 to 15 % of one core (no graphics hardware in this machine) |
 | Recovery when the audio callback stops | 2.1 s |
 | Quitting | 0.05 s |
 
@@ -63,3 +63,5 @@ The delay is mostly a safety margin macOS sets for this device. On your Mac it c
 - **More bundled headphones.** 60 models are included. Others can be imported as AutoEQ `ParametricEQ.txt` files.
 - **Automatic updates.** SONORA has no network code.
 - **Sound during the first moments.** After five silent minutes, up to half a second plays unprocessed while the engine resumes.
+
+SHA-256 of `release/SONORA-1.0.0.dmg`: `be40f02203d4058224d46e1bef383e60ee74d803263306d36202a58364f1cfad`
