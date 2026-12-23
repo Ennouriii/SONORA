@@ -6,7 +6,7 @@ A native macOS equalizer for everything your Mac plays: ten bands, per-app volum
 
 ## Install
 
-1. Open `SONORA-1.0.0.dmg` (in [`release/`](release)) and drag SONORA to Applications.
+1. Download the DMG from the [latest release](https://github.com/Ennouriii/SONORA/releases/latest), open it and drag SONORA to Applications.
 2. Open it. The app is not notarized by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 3. Play something. macOS asks whether SONORA may record system audio. Click **Allow**. Without this permission SONORA hears nothing, and your Mac keeps playing normally.
 
