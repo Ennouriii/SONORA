@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import AppKit
 import CoreAudio
 import XCTest
@@ -11,8 +12,11 @@ private final class Listener {
     private var proc: AudioDeviceIOProcID?
     let rate: Double
 
-    init(_ processes: [AudioObjectID]) throws {
-        taps = try processes.map { try ProcessTap(.only([$0]), mute: .unmuted, name: "SONORA test listener") }
+    convenience init(_ processes: [AudioObjectID]) throws { try self.init(groups: processes.map { [$0] }) }
+    /// One track per group. `bound` taps the device's own stream instead of a mix that macOS makes.
+    init(groups processes: [[AudioObjectID]], bound: Bool = false) throws {
+        let uid = bound ? OutputDevice.systemDefault()?.uid : nil
+        taps = try processes.map { try ProcessTap(.only($0), mute: .unmuted, name: "SONORA test listener", deviceUID: uid) }
         device = try AggregateDevice(output: try XCTUnwrap(OutputDevice.systemDefault()), taps: taps)
         rate = device.sampleRate; store = Store(processes.count)
         let first = device.hardwareInputStreams, store = store
@@ -37,6 +41,11 @@ private final class Listener {
         store.lock.lock(); store.data = store.data.map { _ in [] }; store.on = true; store.lock.unlock()
         Thread.sleep(forTimeInterval: seconds)
         store.lock.lock(); defer { store.lock.unlock() }; store.on = false; return store.data
+    }
+    static func record(_ all: [Listener], _ seconds: Double) -> [[[Float]]] {
+        for l in all { l.store.lock.lock(); l.store.data = l.store.data.map { _ in [] }; l.store.on = true; l.store.lock.unlock() }
+        Thread.sleep(forTimeInterval: seconds)
+        return all.map { l in l.store.lock.lock(); defer { l.store.lock.unlock() }; l.store.on = false; return l.store.data }
     }
     /// Level of one frequency per process, in dBFS.
     func levels(_ f: Double, _ seconds: Double = 0.8) -> [Double] { record(seconds).map { level($0, f, rate: rate, reference: 1, from: 0) } }
@@ -167,6 +176,40 @@ final class SystemAudioTests: XCTestCase {
             engine.simulateStall(); wait("recovery") { engine.currentInfo().builds > info.builds && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 0.5); expect(12, "after recovery", gain)
             engine.update(plan: TapPlan(apps: [.init(key: "test", source: 1, processes: [a])])); Thread.sleep(forTimeInterval: 0.6); apply(eq(12), sources: [.init(index: 1, settings: { var s = AppMixSettings(name: "test"); s.gain = -6; return s }(), preset: nil)]); expect(6, "own volume through \(route)", gain)
             ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
+        }
+    }
+    /// Compares ways of listening. Not part of the normal run.
+    func testI_Probe() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SONORA_PROBE"] == "1")
+        continueAfterFailure = true; executionTimeAllowance = 180
+        let hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 170, rate: 48000).write(to: hiss); let a = try play(hiss); apply(bypass: true)
+        func summary(_ r: [[Float]]) -> String {
+            guard r.count == 2, r[0].count > 40000 else { return "\(r.map(\.count)) frames" }
+            if !r[0].contains(where: { $0 != 0 }) { return "original silent, SONORA \(r[1].contains { $0 != 0 } ? "heard" : "silent")" }
+            let c = DelayAnalysis.compare(original: r[0], played: r[1], limit: 12000, lead: 6000); var seen: [String] = []
+            for d in c.delays where seen.last?.hasPrefix("\(d)x") != true { seen.append("\(d)x") }
+            return "\(seen.map { $0.dropLast() }.joined(separator: " ")) (\(c.damaged)/\(c.compared))"
+        }
+        /// Both processes in one tap: SONORA's copy is an echo of the original.
+        func echo(_ x: [Float]) -> String {
+            let w = 16384, limit = 8000; var found: [String] = [], from = 0
+            while from + w + limit <= x.count {
+                var s = [Float](repeating: 0, count: limit + 1)
+                x.withUnsafeBufferPointer { p in vDSP_conv(p.baseAddress! + from, 1, p.baseAddress! + from, 1, &s, 1, vDSP_Length(limit + 1), vDSP_Length(w)) }
+                if let at = (80...limit).max(by: { s[$0] < s[$1] }) { found.append("\(at)@\(String(format: "%.2f", s[0] > 0 ? s[at] / s[0] : 0))") }; from += w * 2
+            }
+            return found.joined(separator: " ")
+        }
+        let old = try listen([a, own()])
+        for (route, frames) in [(CaptureRoute.mix, 512), (.mix, 64), (.stream, 256), (.stream, 128), (.stream, 64), (.split, 128), (.mix, 512)] {
+            startActive(.init(bufferFrames: frames, route: route))
+            for round in 1...2 {
+                let fresh = try Listener(groups: [[a], [own()]]), bound = try Listener(groups: [[a], [own()]], bound: true), one = try Listener(groups: [[a, own()]], bound: true), all = try Listener(groups: [[a, own()]])
+                let heard = sn_kernel_non_silent_frames(engine.kernel), before = engine.stats(), r = Listener.record([old, fresh, bound, one, all], 3), after = engine.stats()
+                let scheduled = Int(after.spanFrames) + Int(sn_kernel_latency_frames(engine.kernel))
+                print("MEASURED probe \(route.rawValue) \(frames) #\(round): planned \(scheduled), jumps \(after.discontinuities - before.discontinuities), engine heard \(sn_kernel_non_silent_frames(engine.kernel) - heard), player runs \(players[0].isRunning) | old: \(summary(r[0])) | fresh: \(summary(r[1])) | bound: \(summary(r[2])) | one bound: \(echo(r[3][0])) | one mix: \(echo(r[4][0]))")
+                for l in [fresh, bound, one, all] { l.stop() }
+            }
         }
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this reports and tolerates a few.

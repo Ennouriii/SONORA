@@ -20,7 +20,7 @@ done
 sudo killall tccd coreaudiod || true; sleep 3
 DMG=$(ls build/SONORA-*.dmg 2>/dev/null | head -1 || true)
 if [[ -n "$DMG" ]]; then M=$(mktemp -d); hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$M" >/dev/null; ditto "$M/SONORA.app" /Applications/SONORA.app; hdiutil detach "$M" >/dev/null; echo "ci-audio: installed the app from $DMG"; fi
-TEST_RUNNER_SONORA_APP=/Applications/SONORA.app TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -only-testing:SONORATests/SystemAudioTests \
+TEST_RUNNER_SONORA_APP=/Applications/SONORA.app TEST_RUNNER_SONORA_PROBE="${PROBE:-0}" TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -only-testing:"SONORATests/SystemAudioTests${ONLY:-}" \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 180 || R=$?
 cp /tmp/window-sample.txt build/ci/window-sample.txt || true
 exit ${R:-0}

@@ -18,6 +18,7 @@ permissions:
 jobs:
   build:
     name: Build macOS Application
+    if: "!contains(github.event.head_commit.message, '[probe]')"
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -123,6 +124,36 @@ jobs:
           { /tmp/ci-allow "the packaged app"; } 2>&1 | tee "$OUT/permission.txt"
           (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
           scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+
+      - name: Publish report
+        if: always()
+        run: scripts/ci-report.sh "$OUT"
+
+  probe:      # one experiment on macOS 26, without the full run: put [probe] in the commit message
+    name: Probe on macOS 26
+    if: "contains(github.event.head_commit.message, '[probe]')"
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/build/ci
+      REPORT: SONORA probe
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Compile tests
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"; sw_vers > "$OUT/versions.txt"
+          xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
+
+      - name: Experiment
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          PROBE=1 ONLY=/testI_Probe scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
 
       - name: Publish report
         if: always()
