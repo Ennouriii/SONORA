@@ -5,3 +5,4 @@ DerivedData/
 xcuserdata/
 *.dmg
 *.xcresult
+!release/*.dmg

@@ -48,7 +48,7 @@ The audio thread never allocates, locks, reads files or calls Swift. The interfa
 
 ## Latency
 
-macOS schedules one buffer and one safety margin in each direction. For aggregate devices with taps that margin can be much larger than the device's own: 1024 frames on the test machine. The limiter adds about 1.5 ms. The value shown in the Dashboard is what macOS schedules for your device, plus the hardware's own delay. Buffer size is set in Studio → Settings.
+macOS schedules one buffer and one safety margin in each direction. For aggregate devices with taps that margin can be much larger than the device's own: 1024 frames on the test machine. The limiter adds about 1.5 ms. The value shown in the Dashboard is what macOS schedules for your device, plus the hardware's own delay. macOS does not let apps reduce that margin. Buffer size is set in Studio → Settings.
 
 ## Source map
 

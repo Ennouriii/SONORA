@@ -49,6 +49,6 @@ With an Apple Developer account, `SIGN_ID="Developer ID Application: …" script
 
 - [How it works](docs/TECHNICAL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Compatibility, test results and what is missing](docs/STATUS.md)
+- [Compatibility, test results and open points](docs/STATUS.md)
 
 Headphone corrections come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT License, © 2018–2022 Jaakko Pasanen), based on measurements by oratory1990. SONORA is not affiliated with eqMac, Apple or any headphone maker.
