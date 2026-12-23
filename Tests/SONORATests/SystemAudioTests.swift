@@ -178,38 +178,37 @@ final class SystemAudioTests: XCTestCase {
             ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
         }
     }
-    /// Compares ways of listening. Not part of the normal run.
+    /// Follows known sound through the engine: what the engine receives, what the player plays and what comes out. Not part of the normal run.
     func testI_Probe() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SONORA_PROBE"] == "1")
         continueAfterFailure = true; executionTimeAllowance = 180
-        let hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 170, rate: 48000).write(to: hiss); let a = try play(hiss); apply(bypass: true)
-        func summary(_ r: [[Float]]) -> String {
-            guard r.count == 2, r[0].count > 40000 else { return "\(r.map(\.count)) frames" }
-            if !r[0].contains(where: { $0 != 0 }) { return "original silent, SONORA \(r[1].contains { $0 != 0 } ? "heard" : "silent")" }
-            let c = DelayAnalysis.compare(original: r[0], played: r[1], limit: 12000, lead: 6000); var seen: [String] = []
-            for d in c.delays where seen.last?.hasPrefix("\(d)x") != true { seen.append("\(d)x") }
-            return "\(seen.map { $0.dropLast() }.joined(separator: " ")) (\(c.damaged)/\(c.compared))"
-        }
-        /// Both processes in one tap: SONORA's copy is an echo of the original.
-        func echo(_ x: [Float]) -> String {
-            let w = 16384, limit = 8000; var found: [String] = [], from = 0
-            while from + w + limit <= x.count {
-                var s = [Float](repeating: 0, count: limit + 1)
-                x.withUnsafeBufferPointer { p in vDSP_conv(p.baseAddress! + from, 1, p.baseAddress! + from, 1, &s, 1, vDSP_Length(limit + 1), vDSP_Length(w)) }
-                if let at = (80...limit).max(by: { s[$0] < s[$1] }) { found.append("\(at)@\(String(format: "%.2f", s[0] > 0 ? s[at] / s[0] : 0))") }; from += w * 2
+        final class Tape { let data = UnsafeMutablePointer<Float>.allocate(capacity: 48000 * 40); var n = 0, on = false }
+        let wav = LatencyTest.noise(seconds: 150, rate: 48000), hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try wav.write(to: hiss)
+        let known: [Float] = vDSP.divide(vDSP.integerToFloatingPoint(wav.dropFirst(44).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }, floatingPointType: Float.self), 32768)
+        let a = try play(hiss), began = Date(); apply()
+        func best(_ x: ArraySlice<Float>, _ range: Range<Int>) -> (Int, Double) { let r = max(range.lowerBound, 0)..<min(range.upperBound, known.count - x.count - 1); guard r.count > 1 else { return (0, 0) }; let (d, m) = DelayAnalysis.delay(of: known[r.lowerBound..<r.upperBound + x.count], from: x, limit: r.count); return (r.lowerBound + d, m) }
+        /// Where in the file each piece of the recording comes from.
+        func follow(_ x: [Float], _ around: Int) -> String {
+            guard x.count > 100_000 else { return "\(x.count) frames only" }
+            let block = 1024; var (o, m) = best(x[0..<4096], (around - 480_000)..<(around + 480_000)), events: [String] = [], lost = 0, moves = 0
+            if m < 0.9 { return String(format: "start not found (%.2f)", m) }
+            for i in stride(from: 0, to: x.count - block, by: block) {
+                let piece = x[i..<i + block], here = best(piece, (i + o)..<(i + o + 2)); if here.1 > 0.985 { continue }
+                (_, m) = here; let again = best(piece, (i + o - 6000)..<(i + o + 6000))
+                if again.1 > 0.985 { moves += 1; if events.count < 14 { events.append("\(i):\(again.0 - i - o > 0 ? "+" : "")\(again.0 - i - o)") }; o = again.0 - i }
+                else { lost += 1; if events.count < 14 { events.append("\(i):?\(String(format: "%.2f/%.2f", m, again.1))") } }
             }
-            return found.joined(separator: " ")
+            return "\(moves) moves, \(lost) of \(x.count / block) lost [\(events.joined(separator: " "))]"
         }
-        let old = try listen([a, own()])
-        for (route, frames) in [(CaptureRoute.mix, 512), (.mix, 64), (.stream, 256), (.stream, 128), (.stream, 64), (.split, 128), (.mix, 512)] {
-            startActive(.init(bufferFrames: frames, route: route))
-            for round in 1...2 {
-                let fresh = try Listener(groups: [[a], [own()]]), bound = try Listener(groups: [[a], [own()]], bound: true), one = try Listener(groups: [[a, own()]], bound: true), all = try Listener(groups: [[a, own()]])
-                let heard = sn_kernel_non_silent_frames(engine.kernel), before = engine.stats(), r = Listener.record([old, fresh, bound, one, all], 3), after = engine.stats()
-                let scheduled = Int(after.spanFrames) + Int(sn_kernel_latency_frames(engine.kernel))
-                print("MEASURED probe \(route.rawValue) \(frames) #\(round): planned \(scheduled), jumps \(after.discontinuities - before.discontinuities), engine heard \(sn_kernel_non_silent_frames(engine.kernel) - heard), player runs \(players[0].isRunning) | old: \(summary(r[0])) | fresh: \(summary(r[1])) | bound: \(summary(r[2])) | one bound: \(echo(r[3][0])) | one mix: \(echo(r[4][0]))")
-                for l in [fresh, bound, one, all] { l.stop() }
-            }
+        for (route, frames) in [(CaptureRoute.stream, 128), (.stream, 64), (.mix, 64), (.stream, 128)] {
+            startActive(.init(bufferFrames: frames, route: route)); let ears = try Listener(groups: [[a], [own()]], bound: true); listeners.append(ears)
+            let tape = Tape(), box = Unmanaged.passRetained(tape), ready = expectation(description: "insert")
+            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); guard t.on, t.n + Int(n) <= 48000 * 40 else { return }; (t.data + t.n).update(from: l!, count: Int(n)); t.n += Int(n) }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3); Thread.sleep(forTimeInterval: 0.5)
+            let before = engine.stats(), at = Int(Date().timeIntervalSince(began) * 48000); tape.on = true; let r = ears.record(18); tape.on = false; let after = engine.stats(); Thread.sleep(forTimeInterval: 0.1)
+            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); ears.stop(); engine.stopNow()
+            print("MEASURED probe \(route.rawValue) \(frames): jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns)")
+            print("MEASURED probe   engine receives: \(follow(Array(UnsafeBufferPointer(start: tape.data, count: tape.n)), at))")
+            print("MEASURED probe   player: \(follow(r[0], at))"); print("MEASURED probe   SONORA plays: \(follow(r[1], at))"); box.release()
         }
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
