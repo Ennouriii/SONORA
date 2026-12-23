@@ -120,10 +120,10 @@ final class ModelTests: XCTestCase {
             var input = [Float](repeating: 0, count: capture * 2), output = [Float](repeating: 0, count: play * 2)
             while sent + capture <= x.count {
                 for i in 0..<capture { input[2 * i] = x[sent + i]; input[2 * i + 1] = x[sent + i] }; sent += capture
-                input.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); _ = sn_io_capture_proc(0, &t, &l, &t, &l, &t, UnsafeMutableRawPointer(io)) }
+                input.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = sn_io_capture_proc(0, &t, &l, &t2, &none, &t3, UnsafeMutableRawPointer(io)) }
                 // The playback side runs up to a quarter of a buffer early or late.
                 while y.count + play + Int.random(in: 0...play / 4, using: &random) <= sent {
-                    output.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); _ = sn_io_play_proc(0, &t, &l, &t, &l, &t, UnsafeMutableRawPointer(io)) }
+                    output.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = sn_io_play_proc(0, &t, &none, &t2, &l, &t3, UnsafeMutableRawPointer(io)) }
                     for i in 0..<play { y.append(output[2 * i]) }
                 }
             }
