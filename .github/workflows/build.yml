@@ -75,3 +75,51 @@ jobs:
       - name: Publish report
         if: always()
         run: scripts/ci-report.sh "$OUT"
+
+  macos26:
+    name: Same DMG on macOS 26
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/build/ci
+      REPORT: SONORA macOS 26
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Show versions
+        run: |
+          mkdir -p "$OUT"
+          { sw_vers; xcodebuild -version; } 2>&1 | tee "$OUT/versions.txt"
+
+      - name: Take the DMG built above
+        uses: actions/download-artifact@v4
+        with:
+          name: SONORA-dmg
+          path: build
+
+      - name: Compile tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
+
+      - name: System audio tests
+        timeout-minutes: 11
+        run: |
+          set -o pipefail
+          scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
+
+      - name: Screenshots
+        timeout-minutes: 8
+        if: always()
+        run: |
+          mkdir -p "$OUT/shots"
+          open -n --env SONORA_DATA_DIR="$(mktemp -d)" /Applications/SONORA.app; sleep 8; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
+          scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+
+      - name: Publish report
+        if: always()
+        run: scripts/ci-report.sh "$OUT"

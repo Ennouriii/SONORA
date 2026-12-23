@@ -14,4 +14,4 @@ section dmg; tail -n 25 "$OUT/dmg.txt" >> "$R" 2>/dev/null
 section files
 for f in "$OUT"/*.txt "$OUT"/shots/*.png build/SONORA-*.dmg; do [[ -s "$f" ]] && echo "$(blob "$f") $(basename "$f")" >> "$R"; done
 cut -c1-900 "$R" | head -c 60000 > build/report-short.txt; cat build/report-short.txt >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-jq -n --rawfile t build/report-short.txt --arg sha "$GITHUB_SHA" '{name:"SONORA report",head_sha:$sha,status:"completed",conclusion:"neutral",output:{title:"SONORA report",summary:"Build, test and measurement results",text:$t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
+jq -n --rawfile t build/report-short.txt --arg sha "$GITHUB_SHA" --arg name "${REPORT:-SONORA report}" '{name:$name,head_sha:$sha,status:"completed",conclusion:"neutral",output:{title:$name,summary:"Build, test and measurement results",text:$t}}' | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
