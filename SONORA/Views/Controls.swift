@@ -271,7 +271,7 @@ struct QuietButton: ButtonStyle {
     var prominent = false
     var danger = false
     @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration c: Configuration) -> some View {
+    func makeBody(configuration c: ButtonStyleConfiguration) -> some View {
         c.label.font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
             .foregroundStyle(prominent ? Theme.onAccent : danger ? Theme.danger : Theme.text)
             .padding(.horizontal, 10).padding(.vertical, 5)

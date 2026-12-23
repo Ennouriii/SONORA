@@ -133,7 +133,7 @@ private struct PresetBar: View {
 }
 
 struct WellButton: ButtonStyle {
-    func makeBody(configuration c: Configuration) -> some View {
+    func makeBody(configuration c: ButtonStyleConfiguration) -> some View {
         HStack { Spacer(minLength: 0); c.label.foregroundStyle(Theme.accent).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.accent) }
             .padding(.horizontal, 10).padding(.vertical, 6).background(Theme.well, in: RoundedRectangle(cornerRadius: 5)).overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.stroke)).contentShape(Rectangle())
     }
