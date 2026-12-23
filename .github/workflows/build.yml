@@ -1,0 +1,34 @@
+name: Build SONORA
+on:
+  push:
+    paths: ['.github/workflows/**']
+permissions:
+  contents: write
+  checks: write
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu
+            ls -d /Applications/Xcode*.app; xcodebuild -version; swift --version 2>&1
+            csrutil status
+            system_profiler SPAudioDataType
+            which xcodegen brew create-dmg gh
+            echo "--- TCC user"; sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" 'select service,client,client_type,auth_value from access' 2>&1 | head -40
+            echo "--- TCC sys"; sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" 'select service,client,client_type,auth_value from access' 2>&1 | head -40
+            sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" '.schema access' 2>&1
+            launchctl managername; stat -f %Su /dev/console
+          } > report.txt 2>&1 || true
+          jq -n --rawfile t report.txt --arg sha "$GITHUB_SHA" --arg n "report ${{ matrix.os }}" \
+            '{name:$n,head_sha:$sha,status:"completed",conclusion:"neutral",output:{title:$n,summary:"probe",text:$t}}' \
+            | gh api repos/$GITHUB_REPOSITORY/check-runs --input - --jq .id
