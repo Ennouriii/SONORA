@@ -13,7 +13,7 @@ struct DevicesView: View {
                 ForEach(model.devices) { d in DeviceRow(device: d); if d.id != model.devices.last?.id { Divider().overlay(Theme.stroke) } }
                 Text("SONORA never changes the output selected in macOS. Processing is stereo: on devices with more channels, the two main channels are used.").font(.caption11).foregroundStyle(Theme.tertiary)
             }
-            Panel(title: "Saved device profiles", trailing: { Toggle("Load automatically", isOn: $model.settings.autoDeviceProfiles).toggleStyle(.checkbox).font(.label) }) {
+            Panel(title: "Saved device profiles", trailing: { Toggle("Load automatically", isOn: $model.settings.autoDeviceProfiles).toggleStyle(LitCheckbox()).font(.label) }) {
                 if model.deviceProfiles.isEmpty { EmptyNote(title: "No profiles yet", text: "Set up the sound for a device, then choose Save Profile next to it. SONORA loads it again the next time the device is used.") }
                 ForEach(model.deviceProfiles.sorted { $0.value.name < $1.value.name }, id: \.key) { key, p in ProfileRow(key: key, profile: p) }
             }
@@ -30,7 +30,7 @@ private struct ProfileRow: View {
             Image(systemName: DeviceTransport(rawValue: profile.transport)?.symbol ?? "hifispeaker").frame(width: 20).foregroundStyle(Theme.secondary)
             VStack(alignment: .leading, spacing: 1) { Text(profile.name).font(.label).foregroundStyle(Theme.text); Text("Saved \(profile.savedAt.formatted(date: .abbreviated, time: .shortened))\(model.loadedDeviceProfile == key ? " · in use" : "")").font(.caption11).foregroundStyle(Theme.tertiary) }
             Spacer()
-            Toggle("Automatic", isOn: Binding(get: { profile.autoLoad }, set: { model.deviceProfiles[key]?.autoLoad = $0 })).toggleStyle(.checkbox).font(.caption11)
+            Toggle("Automatic", isOn: Binding(get: { profile.autoLoad }, set: { model.deviceProfiles[key]?.autoLoad = $0 })).toggleStyle(LitCheckbox()).font(.caption11)
             Button("Load") { model.loadDeviceProfile(key) }.buttonStyle(QuietButton())
             Button("Delete") { model.deviceProfiles[key] = nil }.buttonStyle(QuietButton())
         }
@@ -58,7 +58,7 @@ struct AutomationPanel: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Panel(title: "Automation", trailing: { Toggle("Enabled", isOn: $model.settings.automationEnabled).toggleStyle(.checkbox).font(.label); addMenu }) {
+        Panel(title: "Automation", trailing: { Toggle("Enabled", isOn: $model.settings.automationEnabled).toggleStyle(LitCheckbox()).font(.label); addMenu }) {
             if model.rules.isEmpty { EmptyNote(title: "No rules", text: "Rules switch to a preset while their condition holds, then return to your previous sound.") }
             else { Text("The first matching rule wins. Move important rules up.").font(.caption11).foregroundStyle(Theme.tertiary) }
             ForEach(Array(model.rules.enumerated()), id: \.element.id) { i, r in row(i, r) }
@@ -73,7 +73,7 @@ struct AutomationPanel: View {
     }
     private func row(_ i: Int, _ r: AutomationRule) -> some View {
         HStack(spacing: 10) {
-            Toggle("Enabled", isOn: Binding(get: { r.enabled }, set: { v in if let j = index(r) { model.rules[j].enabled = v } })).toggleStyle(.checkbox).labelsHidden()
+            Toggle("Enabled", isOn: Binding(get: { r.enabled }, set: { v in if let j = index(r) { model.rules[j].enabled = v } })).toggleStyle(LitSwitch()).controlSize(.mini)
             Text(r.summary).font(.label).foregroundStyle(Theme.text).lineLimit(1)
             if model.activeRule?.id == r.id { Text("Active").font(.caption11).foregroundStyle(Theme.accent) }
             Spacer()

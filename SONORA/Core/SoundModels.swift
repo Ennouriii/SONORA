@@ -90,8 +90,9 @@ struct EffectsSettings: Codable, Hashable {
     var compressor = Compressor(), leveler = Leveler(), night = Night(), voice = Voice(), stereo = Stereo()
 
     var activeNames: [String] {
-        [(leveler.enabled, "Auto Level"), (bass.enabled, "Bass Boost"), (clarity.enabled, "Clarity"), (treble.enabled, "Treble"), (loudness.enabled, "Loudness"),
-         (voice.enabled, "Voice"), (compressor.enabled, "Compressor"), (night.enabled, "Night Mode"), (stereo.enabled, "Stereo")].filter(\.0).map(\.1)
+        let all: [(Bool, String)] = [(leveler.enabled, "Auto Level"), (bass.enabled, "Bass Boost"), (clarity.enabled, "Clarity"), (treble.enabled, "Treble"), (loudness.enabled, "Loudness"),
+                                     (voice.enabled, "Voice"), (compressor.enabled, "Compressor"), (night.enabled, "Night Mode"), (stereo.enabled, "Stereo")]
+        return all.filter(\.0).map(\.1)
     }
 }
 

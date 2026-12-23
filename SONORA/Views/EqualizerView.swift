@@ -8,7 +8,7 @@ struct EqualizerView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Text("Equalizer").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
-                Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent).help("Turn the whole equalizer on or off")
+                Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(LitSwitch()).controlSize(.small).help("Turn the whole equalizer on or off")
                 Spacer()
                 PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 170)
                 Menu("Reset") { Button("Reset All Bands") { model.resetEqualizer() }; Button("Restore Default Frequencies") { model.restoreDefaultFrequencies() } }.menuStyle(.button).buttonStyle(QuietButton()).fixedSize()
@@ -17,14 +17,14 @@ struct EqualizerView: View {
             VStack(spacing: 12) {
                 ResponseGraph(showSpectrum: model.settings.analyzer.overlayOnCurve && model.settings.analyzer.enabled).frame(minHeight: 150, idealHeight: 240).clipShape(RoundedRectangle(cornerRadius: 6)).live(spectrum: true)
                 HStack(spacing: 14) {
-                    Toggle("Link left and right", isOn: Binding(get: { model.sound.eq.linked }, set: model.setEQLinked)).toggleStyle(.checkbox).font(.label)
+                    Toggle("Link left and right", isOn: Binding(get: { model.sound.eq.linked }, set: model.setEQLinked)).toggleStyle(LitCheckbox()).font(.label)
                     if !model.sound.eq.linked {
                         Picker("Channel", selection: $model.editingChannel) { ForEach(StereoChannel.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 130)
                         Button("Copy Left → Right") { model.sound.eq.copy(from: .left) }.buttonStyle(QuietButton())
                         Button("Copy Right → Left") { model.sound.eq.copy(from: .right) }.buttonStyle(QuietButton())
                     }
                     Spacer()
-                    Toggle("Spectrum", isOn: $model.settings.analyzer.overlayOnCurve).toggleStyle(.checkbox).font(.label)
+                    Toggle("Spectrum", isOn: $model.settings.analyzer.overlayOnCurve).toggleStyle(LitCheckbox()).font(.label)
                 }
                 HStack(spacing: 0) {
                     PreampStrip().frame(width: 74)

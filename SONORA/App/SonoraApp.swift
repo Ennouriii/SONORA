@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func present(_ w: NSWindow, _ content: () -> AnyView) {
         if !(w.contentView is NSHostingView<AnyView>) { let h = NSHostingView(rootView: content()); h.sizingOptions = [.minSize]; w.contentView = h }
         w.makeKeyAndOrderFront(nil); NSApp.activate()
+        DispatchQueue.main.async { w.makeFirstResponder(nil) }      // otherwise the first number field starts in edit mode
     }
     func windowWillClose(_ n: Notification) { let w = n.object as? NSWindow; DispatchQueue.main.async { w?.contentView = NSView() } }
 }

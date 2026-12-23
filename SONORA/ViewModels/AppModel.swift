@@ -69,6 +69,7 @@ final class AppModel {
     @ObservationIgnored private var listeningAttenuation = 0.0
     @ObservationIgnored private var impulseKey = ""
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var stateSince = Date()
 
     init(store: ConfigurationStore = ConfigurationStore()) {
         self.store = store
@@ -99,6 +100,7 @@ final class AppModel {
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             tokens.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.evaluateAutomation() } })
         }
+        tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if self?.engineInfo.permissionSuspect == true { self?.engine.retry() } } })
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.everySecond() } }
         hotKeys = HotKeys { [weak self] in self?.perform($0) }
         refusedShortcuts = hotKeys?.register(settings.shortcuts) ?? []
@@ -122,11 +124,16 @@ final class AppModel {
     private func startEngine() { push(); engine.start(engineOptions, plan: planner.plan(apps: apps, settings: appSettings)) }
 
     /// Tears the audio path down immediately. macOS plays every application natively again.
-    func emergencyBypass() { engine.stopNow(); settings.engineEnabled = false; message = nil }
+    func emergencyBypass() {
+        let stopped = engine.stopNow()
+        settings.engineEnabled = false
+        message = stopped ? nil : .init(title: "Core Audio is not responding", body: "SONORA disconnects as soon as it answers. If you hear nothing, quit SONORA: macOS then plays every app directly.")
+    }
 
     private func engineChanged(_ info: SystemAudioEngine.Info) {
         let old = engineInfo
         engineInfo = info
+        if info.state != old.state { stateSince = Date() }
         if info.device?.key != old.device?.key, let d = info.device { outputChanged(to: d) }
         if info.sampleRate != old.sampleRate { reloadImpulse() }
         if case .failed(let why) = info.state, info.state != old.state, settings.notifications { Notifier.post("SONORA stopped processing", why) }
@@ -144,6 +151,7 @@ final class AppModel {
 
     private func everySecond() {
         refreshApps()
+        if engineInfo.state == .starting, !engineInfo.slowStart, Date().timeIntervalSince(stateSince) > 2 { engineInfo.slowStart = true }
         if sound.effects.loudness.enabled || appSettings.values.contains(where: { $0.processing == .preset }) {
             let volume = engineInfo.device?.systemVolumeDb() ?? 0, a = max(0, -(volume + master.gain))
             if abs(a - listeningAttenuation) > 0.5 { listeningAttenuation = a; push() }
@@ -189,8 +197,8 @@ final class AppModel {
 
     // MARK: Devices
 
-    func refreshDevices() { devices = OutputDevice.all() }
-    var systemDefaultDevice: OutputDevice? { OutputDevice.systemDefault() }
+    func refreshDevices() { devices = OutputDevice.all(); systemDefaultDevice = OutputDevice.systemDefault() }
+    private(set) var systemDefaultDevice: OutputDevice?
 
     private func outputChanged(to d: OutputDevice) {
         loadedDeviceProfile = nil
@@ -215,7 +223,7 @@ final class AppModel {
     func refreshApps() {
         let now = AudioAppResolver.group(AudioProcess.all())
         guard now != apps else { return }
-        let structureChanged = now.map { [$0.id] + $0.processes.map(String.init) } != apps.map { [$0.id] + $0.processes.map(String.init) }
+        let structureChanged = now.map(\.id) != apps.map(\.id) || now.map(\.processes) != apps.map(\.processes)
         apps = now
         if structureChanged { replan() }
     }

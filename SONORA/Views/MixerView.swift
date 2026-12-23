@@ -6,7 +6,7 @@ struct MixerView: View {
     @State private var showBackground = false
     var body: some View {
         let apps = model.apps.filter { showBackground || !$0.isBackground || !model.mix(for: $0).isDefault || $0.isPlaying }
-        Page(title: "Application Mixer", actions: { Toggle("Show background processes", isOn: $showBackground).toggleStyle(.checkbox).font(.label) }) {
+        Page(title: "Application Mixer", actions: { Toggle("Show background processes", isOn: $showBackground).toggleStyle(LitCheckbox()).font(.label) }) {
             Panel {
                 if apps.isEmpty { EmptyNote(title: "No applications are using audio", text: "Apps appear here as soon as they open an audio connection. Start playing something to see it.") }
                 ForEach(apps) { app in AppRow(app: app); if app.id != apps.last?.id { Divider().overlay(Theme.stroke) } }

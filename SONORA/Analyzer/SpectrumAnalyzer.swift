@@ -119,7 +119,12 @@ final class SpectrumAnalyzer {
         func smooth(_ old: [Float], _ new: [Float]) -> [Float] {
             guard old.count == new.count else { return new }
             let release = Float(exp(-interval / (0.02 + 0.6 * settings.smoothing)))
-            return zip(old, new).map { $1 > $0 ? $0 + ($1 - $0) * 0.7 : $1 + ($0 - $1) * release }
+            var out = new
+            for i in out.indices {
+                let gap = old[i] - new[i]
+                out[i] = new[i] + gap * (gap < 0 ? 0.3 : release)
+            }
+            return out
         }
         func hold(_ old: [Float], _ new: [Float]) -> [Float] {
             guard old.count == new.count else { return new }

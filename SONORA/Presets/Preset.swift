@@ -22,8 +22,8 @@ struct PresetFile: Codable {
 enum FactoryPresets {
     static let all: [Preset] = [
         make("Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-        make("Bass Boost", [6, 5.5, 4, 2, 0, 0, 0, 0, 0, 0], preamp: -5),
-        make("Deep Bass", [9, 6, 2, -1, -1.5, 0, 0, 0, 0, 0], q: [0.8, 0.9, 1, 1, 1, 1, 1, 1, 1, 1], preamp: -8),
+        make("Bass Boost", [6, 5.5, 4, 2, 0, 0, 0, 0, 0, 0], preamp: -7),
+        make("Deep Bass", [9, 6, 2, -1, -1.5, 0, 0, 0, 0, 0], q: [0.8, 0.9, 1, 1, 1, 1, 1, 1, 1, 1], preamp: -9.5),
         make("Rock", [4, 3, 2, 0, -1.5, -1, 1, 2.5, 3.5, 3.5], preamp: -4),
         make("Metal", [4, 3.5, 1, -1.5, -3, -1, 2, 3.5, 4, 3], preamp: -4.5),
         make("Jazz", [2.5, 2, 1, 1.5, -1, -1, 0, 1.5, 2, 2.5], preamp: -3),

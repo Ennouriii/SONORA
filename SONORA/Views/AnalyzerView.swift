@@ -9,7 +9,7 @@ struct AnalyzerView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Text("Audio Analyzer").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
-                Toggle("Analyzer", isOn: a.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent)
+                Toggle("Analyzer", isOn: a.enabled).toggleStyle(LitSwitch()).controlSize(.small)
                 Spacer()
                 legend(Theme.accent, "Left"); legend(Theme.right, "Right"); Text("Dashed: before processing").font(.caption11).foregroundStyle(Theme.tertiary)
             }.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)
@@ -17,7 +17,7 @@ struct AnalyzerView: View {
                 SpectrumPlot().frame(minHeight: 220).clipShape(RoundedRectangle(cornerRadius: 6)).overlay { if let notice { Text(notice).font(.label).foregroundStyle(Theme.secondary) } }
                 HStack(alignment: .top, spacing: 14) {
                     Panel("Display") {
-                        HStack { Toggle("After processing", isOn: a.showPost); Toggle("Before processing", isOn: a.showPre); Toggle("Peak hold", isOn: a.peakHold) }.toggleStyle(.checkbox).font(.label)
+                        HStack { Toggle("After processing", isOn: a.showPost); Toggle("Before processing", isOn: a.showPre); Toggle("Peak hold", isOn: a.peakHold) }.toggleStyle(LitCheckbox()).font(.label)
                         ParameterSlider(label: "Smoothing", value: a.smoothing, range: 0...1, reset: 0.6, step: 0.05, percent: true, labelWidth: 80, format: Format.percent)
                         HStack {
                             Text("FFT size").font(.label).foregroundStyle(Theme.secondary)
@@ -36,7 +36,7 @@ struct AnalyzerView: View {
             }.padding(.horizontal, 22).padding(.bottom, 18)
         }.live(spectrum: true)
     }
-    private var notice: String? { !model.settings.analyzer.enabled ? "The analyzer is off" : !model.engineInfo.state.isRunning ? "Turn SONORA on to see the live spectrum" : nil }
+    private var notice: String? { !model.settings.analyzer.enabled ? "The analyzer is off" : !model.isOn ? "Turn SONORA on to see the live spectrum" : !model.engineInfo.state.isRunning ? "Waiting for the audio engine" : nil }
     private func legend(_ c: Color, _ t: String) -> some View { HStack(spacing: 5) { RoundedRectangle(cornerRadius: 1).fill(c).frame(width: 14, height: 3); Text(t).font(.caption11).foregroundStyle(Theme.secondary) } }
 }
 

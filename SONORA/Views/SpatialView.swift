@@ -6,7 +6,7 @@ struct SpatialView: View {
     var body: some View {
         @Bindable var model = model
         let s = $model.sound.spatial
-        Page(title: "Spatial Audio", actions: { Toggle("Spatial Audio", isOn: s.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent) }) {
+        Page(title: "Spatial Audio", actions: { Toggle("Spatial Audio", isOn: s.enabled).toggleStyle(LitSwitch()).controlSize(.small) }) {
             HStack(alignment: .top, spacing: 14) {
                 Panel("Stage") {
                     HStack { Text("Listening on").font(.label).foregroundStyle(Theme.secondary); Spacer(); Picker("Listening on", selection: s.listening) { Text("Headphones").tag(SpatialSettings.Listening.headphones); Text("Speakers").tag(SpatialSettings.Listening.speakers) }.pickerStyle(.segmented).labelsHidden().frame(width: 200) }

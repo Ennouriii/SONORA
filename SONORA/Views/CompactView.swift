@@ -37,7 +37,7 @@ struct CompactView: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Studio") { openStudio(.dashboard) }.buttonStyle(QuietButton()).help("Mixer, effects, headphones, plugins and settings")
-                Toggle("SONORA", isOn: $model.isOn).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent).help(model.isOn ? "Turn SONORA off" : "Turn SONORA on")
+                Toggle("SONORA", isOn: $model.isOn).toggleStyle(LitSwitch()).controlSize(.small).help(model.isOn ? "Turn SONORA off" : "Turn SONORA on")
             }.padding(.trailing, 12)
         }.frame(height: 38).background(Theme.sidebar)
     }
@@ -45,7 +45,7 @@ struct CompactView: View {
     private var equalizerHeader: some View {
         @Bindable var model = model
         return HStack(spacing: 10) {
-            Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent)
+            Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(LitSwitch()).controlSize(.small)
             Text("Equalizer").font(.system(size: 14, weight: .semibold))
             Spacer()
             if !model.sound.eq.linked { Picker("Channel", selection: $model.editingChannel) { ForEach(StereoChannel.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(width: 104) }
@@ -108,7 +108,7 @@ private struct BalancePane: View {
                 Knob(position: Binding(get: { (b + 1) / 2 }, set: { model.sound.channels.balance = (($0 * 2 - 1) * 100).rounded() / 100 }), origin: 0.5, reset: 0.5, detent: 0.5, label: "Balance", valueText: ChannelPanel.balance(b))
                 side("Right", min(1, 1 + b)) { model.sound.channels.balance = $0 - 1 }
             }
-            Toggle("Mono", isOn: $model.sound.channels.mono).toggleStyle(.checkbox).controlSize(.mini).font(.caption11).foregroundStyle(Theme.tertiary)
+            Toggle("Mono", isOn: $model.sound.channels.mono).toggleStyle(LitCheckbox()).controlSize(.mini).font(.caption11).foregroundStyle(Theme.tertiary)
         }
     }
     private func side(_ name: String, _ v: Double, _ set: @escaping (Double) -> Void) -> some View {

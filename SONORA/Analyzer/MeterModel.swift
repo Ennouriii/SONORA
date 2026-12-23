@@ -41,13 +41,19 @@ final class MeterModel {
         sn_kernel_read_meters(engine.kernel, &m)
         let fall = Float(24 / rate)
         func channel(_ old: Channel, _ peak: Float, _ rms: Float) -> Channel {
-            let p = max(Self.db(peak), old.peak - fall)
-            return Channel(peak: p, rms: Self.db(rms), hold: max(p, old.hold - fall / 3))
+            let p = max(Self.db(peak), old.peak - fall, -90)
+            return Channel(peak: p, rms: Self.db(rms), hold: max(p, old.hold - fall / 3, -90))
         }
-        output = [channel(output[0], m.outputPeak.0, m.outputRMS.0), channel(output[1], m.outputPeak.1, m.outputRMS.1)]
-        input = [channel(input[0], m.inputPeak.0, m.inputRMS.0), channel(input[1], m.inputPeak.1, m.inputRMS.1)]
-        limiterReduction = max(m.limiterReductionDb, limiterReduction - fall)
-        compressorReduction = m.compressorReductionDb; levelerGain = m.levelerGainDb; correlation = m.correlation
+        let newOutput = [channel(output[0], m.outputPeak.0, m.outputRMS.0), channel(output[1], m.outputPeak.1, m.outputRMS.1)]
+        let newInput = [channel(input[0], m.inputPeak.0, m.inputRMS.0), channel(input[1], m.inputPeak.1, m.inputRMS.1)]
+        // Assigning an observed property redraws its views, so leave unchanged values alone.
+        if newOutput != output { output = newOutput }
+        if newInput != input { input = newInput }
+        let limiting = max(m.limiterReductionDb, limiterReduction - fall, 0)
+        if limiting != limiterReduction { limiterReduction = limiting }
+        if m.compressorReductionDb != compressorReduction { compressorReduction = m.compressorReductionDb }
+        if m.levelerGainDb != levelerGain { levelerGain = m.levelerGainDb }
+        if m.correlation != correlation { correlation = m.correlation }
         if m.clippedSamples != lastClip { if m.clippedSamples > lastClip { clippedAt = Date() }; lastClip = m.clippedSamples }
         var levels: [Int: Float] = [:]
         for s in 1..<Int(SN_MAX_SOURCES) { let v = max(Self.db(sn_meters_source_peak(&m, Int32(s))), (sourceLevels[s] ?? -90) - fall); if v > -89 { levels[s] = v } }

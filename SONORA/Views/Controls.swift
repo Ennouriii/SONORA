@@ -55,13 +55,7 @@ struct NumberField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("", text: $text)
-            .textFieldStyle(.plain).font(compact ? .system(size: 10, weight: .medium).monospacedDigit() : .readout).multilineTextAlignment(alignment)
-            .foregroundStyle(invalid ? Theme.danger : Theme.text)
-            .padding(.horizontal, compact ? 2 : 5).padding(.vertical, 3)
-            .frame(width: width)
-            .background(focused ? Theme.raised : Theme.well, in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(invalid ? Theme.danger : focused ? Theme.accent : Theme.stroke.opacity(0.7)))
+        field
             .focused($focused)
             .onAppear { text = format(value) }
             .onChange(of: value) { if !focused { text = format(value) } }
@@ -72,6 +66,17 @@ struct NumberField: View {
             .onKeyPress(.upArrow) { nudge(1) }.onKeyPress(.downArrow) { nudge(-1) }
             .help("Allowed: \(format(range.lowerBound)) to \(format(range.upperBound))")
             .accessibilityLabel(label)
+    }
+    private var field: some View {
+        let font: Font = compact ? .system(size: 10, weight: .medium).monospacedDigit() : .readout
+        let border: Color = invalid ? Theme.danger : (focused ? Theme.accent : Theme.stroke.opacity(0.7))
+        return TextField("", text: $text)
+            .textFieldStyle(.plain).font(font).multilineTextAlignment(alignment)
+            .foregroundStyle(invalid ? Theme.danger : Theme.text)
+            .padding(.horizontal, compact ? 2 : 5).padding(.vertical, 3)
+            .frame(width: width)
+            .background(focused ? Theme.raised : Theme.well, in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(border))
     }
     private func submit() {
         defer { invalid = false }
@@ -280,6 +285,42 @@ struct Knob: View {
     private func step(_ d: Double) -> KeyPress.Result { position = min(max(position + d, 0), 1); return .handled }
 }
 
+/// Switch that stays lit while another app is in front; AppKit's own turns grey, which reads as "off".
+/// Draws no label, so give the toggle a title for VoiceOver.
+struct LitSwitch: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlSize) private var size
+    func makeBody(configuration c: ToggleStyleConfiguration) -> some View {
+        let h: CGFloat = size == .mini ? 14 : (size == .small ? 17 : 21)
+        return Button { c.isOn.toggle() } label: {
+            Capsule().fill(c.isOn ? Theme.accent : Theme.well)
+                .overlay(Capsule().strokeBorder(c.isOn ? Color.clear : Theme.stroke))
+                .overlay(alignment: c.isOn ? .trailing : .leading) {
+                    Circle().fill(c.isOn ? Theme.onAccent : Theme.secondary).padding(size == .mini ? 2 : 3)
+                }
+                .frame(width: h * 1.85, height: h).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.4).animation(.easeOut(duration: 0.12), value: c.isOn)
+        .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+    }
+}
+struct LitCheckbox: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: ToggleStyleConfiguration) -> some View {
+        Button { c.isOn.toggle() } label: {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 3).fill(c.isOn ? Theme.accent : Theme.well)
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(c.isOn ? Color.clear : Theme.stroke))
+                    .overlay { if c.isOn { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.onAccent) } }
+                    .frame(width: 14, height: 14)
+                c.label
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.4)
+        .accessibilityRepresentation { Toggle(isOn: c.$isOn) { c.label } }
+    }
+}
+
 /// Small illuminated latch used for enable/bypass.
 struct LampToggle: View {
     @Binding var isOn: Bool
@@ -299,7 +340,7 @@ struct SwitchRow: View {
     @Binding var isOn: Bool
     var body: some View {
         HStack { VStack(alignment: .leading, spacing: 2) { Text(title).font(.label).foregroundStyle(Theme.text); if let detail { Text(detail).font(.caption11).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true) } }
-            Spacer(minLength: 16); Toggle(title, isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent) }
+            Spacer(minLength: 16); Toggle(title, isOn: $isOn).toggleStyle(LitSwitch()).controlSize(.small) }
     }
 }
 

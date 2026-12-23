@@ -31,7 +31,7 @@ struct HeadphonesView: View {
     private var selectedPanel: some View {
         @Bindable var model = model
         let selected = model.selectedHeadphone
-        return Panel(title: selected?.name ?? "No headphone selected", trailing: { Toggle("Correction", isOn: $model.sound.headphone.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent).disabled(selected == nil) }) {
+        return Panel(title: selected?.name ?? "No headphone selected", trailing: { Toggle("Correction", isOn: $model.sound.headphone.enabled).toggleStyle(LitSwitch()).controlSize(.small).disabled(selected == nil) }) {
             if let p = selected {
                 CorrectionChart(profile: p, sampleRate: model.engineInfo.sampleRate).frame(height: 200)
                 HStack { Text("Source: \(p.source)").font(.caption11).foregroundStyle(Theme.tertiary); Spacer(); Text("\(p.filters.count) filters · preamp \(Format.db(p.preamp))").font(.readout).foregroundStyle(Theme.secondary) }

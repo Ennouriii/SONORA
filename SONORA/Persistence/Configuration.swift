@@ -101,10 +101,10 @@ enum ConfigurationMigrator {
         var j = json
         func upgradeEQ(_ eq: [String: Any]) -> [String: Any] {
             guard eq["left"] == nil, let gains = eq["gains"] as? [Double] else { return eq }
-            let f = eq["frequencies"] as? [Double] ?? EQBand.defaultFrequencies
-            let bands: [[String: Any]] = (0..<EQBand.count).map { ["frequency": $0 < f.count ? f[$0] : EQBand.defaultFrequencies[$0], "gain": $0 < gains.count ? gains[$0] : 0, "q": 1.0, "enabled": true] }
-            var out = eq
-            out["gains"] = nil; out["frequencies"] = nil; out["left"] = bands; out["right"] = bands; out["linked"] = true
+            // Go through the current model, so every field exists: presets live in an array, which defaults cannot fill in.
+            var upgraded = EQSettings(gains: gains, frequencies: eq["frequencies"] as? [Double], preamp: eq["preamp"] as? Double ?? 0)
+            upgraded.enabled = eq["enabled"] as? Bool ?? true
+            guard let data = try? JSONEncoder().encode(upgraded), let out = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return eq }
             return out
         }
         if var sound = j["sound"] as? [String: Any], let eq = sound["eq"] as? [String: Any] { sound["eq"] = upgradeEQ(eq); j["sound"] = sound }

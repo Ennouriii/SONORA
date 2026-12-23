@@ -49,9 +49,10 @@ jobs:
           set -o pipefail
           xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -skip-testing:SONORATests/SystemAudioTests 2>&1 | tee "$OUT/unit.txt" | grep -E "error:|MEASURED|Executed|\*\*"
 
-      - name: Screenshots
-        if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
-        run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+      - name: Package DMG
+        run: |
+          set -o pipefail
+          scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
 
       - name: System audio tests
         if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
@@ -59,10 +60,9 @@ jobs:
           set -o pipefail
           scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
 
-      - name: Package DMG
-        run: |
-          set -o pipefail
-          scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
+      - name: Screenshots
+        if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
+        run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4

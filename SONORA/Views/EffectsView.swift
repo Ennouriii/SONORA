@@ -79,7 +79,7 @@ struct EffectCard<Content: View>: View {
     let content: Content
     init(_ title: String, _ text: String, _ enabled: Binding<Bool>, @ViewBuilder content: () -> Content) { self.title = title; self.text = text; _enabled = enabled; self.content = content() }
     var body: some View {
-        Panel(title: title, trailing: { Toggle(title, isOn: $enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent) }) {
+        Panel(title: title, trailing: { Toggle(title, isOn: $enabled).toggleStyle(LitSwitch()).controlSize(.small) }) {
             Text(text).font(.caption11).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) { content }.opacity(enabled ? 1 : 0.55)
         }
@@ -107,7 +107,7 @@ struct ConvolutionPanel: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        Panel(title: "Convolution", trailing: { Toggle("Convolution", isOn: $model.sound.convolution.enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.accent).disabled(model.sound.convolution.fileName == nil) }) {
+        Panel(title: "Convolution", trailing: { Toggle("Convolution", isOn: $model.sound.convolution.enabled).toggleStyle(LitSwitch()).controlSize(.small).disabled(model.sound.convolution.fileName == nil) }) {
             Text("Applies a WAV or AIFF impulse response, for room or headphone correction. Up to \(Int(ImpulseResponse.maximumSeconds)) seconds, mono or stereo. Adds 256 frames of latency.").font(.caption11).foregroundStyle(Theme.tertiary)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -121,7 +121,7 @@ struct ConvolutionPanel: View {
             }
             if model.sound.convolution.fileName != nil {
                 ParameterSlider(label: "Dry / wet", value: $model.sound.convolution.mix, range: 0...1, reset: 1, step: 0.05, percent: true, format: Format.percent)
-                HStack { Toggle("Normalize level", isOn: $model.sound.convolution.normalize).toggleStyle(.checkbox).font(.label); Spacer(); Text(String(format: "Audio thread load %.1f %%", model.meters.stats.load * 100)).font(.readout).foregroundStyle(Theme.secondary) }
+                HStack { Toggle("Normalize level", isOn: $model.sound.convolution.normalize).toggleStyle(LitCheckbox()).font(.label); Spacer(); Text(String(format: "Audio thread load %.1f %%", model.meters.stats.load * 100)).font(.readout).foregroundStyle(Theme.secondary) }
             }
         }
     }

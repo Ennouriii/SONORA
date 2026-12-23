@@ -49,7 +49,7 @@ struct PermissionNote: View {
     static func openSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
     var body: some View {
         HStack(spacing: 10) {
-            Text("Something is playing, but macOS is not passing any sound to SONORA. Allow SONORA under System Audio Recording, then reopen it. Until then you hear your audio unprocessed. Nothing is recorded or saved.").font(.label).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            Text("Something is playing, but macOS is not passing any sound to SONORA. Allow SONORA under System Audio Recording, then come back here. If this message stays, quit and reopen SONORA. Until then you hear your audio unprocessed. Nothing is recorded or saved.").font(.label).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Open Privacy Settings") { Self.openSettings() }.buttonStyle(QuietButton(prominent: true))
         }
@@ -66,7 +66,7 @@ enum EngineText {
     static func detail(_ i: SystemAudioEngine.Info) -> String {
         switch i.state {
         case .off: "macOS is playing audio directly."
-        case .starting: "Connecting to the output device."
+        case .starting: i.slowStart ? "If macOS asks, allow SONORA to record system audio." : "Connecting to the output device."
         case .listening: "Processing begins with the next sound\(i.device.map { " on \($0.name)" } ?? "")."
         case .active: "\(i.device?.name ?? "Output") · \(String(format: "%g", i.sampleRate / 1000)) kHz · \(i.bufferFrames) frames · \(String(format: "%.0f", i.latencyMs)) ms total latency"
         case .recovering(let why), .failed(let why): why
@@ -91,7 +91,7 @@ struct MasterPanel: View {
             HStack {
                 Text("SONORA’s own gain. The macOS volume keys keep working separately.").font(.caption11).foregroundStyle(Theme.tertiary)
                 Spacer()
-                Toggle("Allow boost to +12 dB", isOn: Binding(get: { model.master.allowBoost }, set: { model.master.allowBoost = $0; if !$0 { model.master.gain = min(model.master.gain, 0) } })).toggleStyle(.checkbox).font(.caption11)
+                Toggle("Allow boost to +12 dB", isOn: Binding(get: { model.master.allowBoost }, set: { model.master.allowBoost = $0; if !$0 { model.master.gain = min(model.master.gain, 0) } })).toggleStyle(LitCheckbox()).font(.caption11)
             }
         }
     }
@@ -102,13 +102,13 @@ struct ChannelPanel: View {
     var body: some View {
         @Bindable var model = model
         let ch = model.sound.channels
-        Panel(title: "Channels", trailing: { Toggle("Link", isOn: Binding(get: { ch.linked }, set: { model.sound.channels.linked = $0; if $0 { model.sound.channels.rightGain = model.sound.channels.leftGain } })).toggleStyle(.checkbox).font(.caption11) }) {
+        Panel(title: "Channels", trailing: { Toggle("Link", isOn: Binding(get: { ch.linked }, set: { model.sound.channels.linked = $0; if $0 { model.sound.channels.rightGain = model.sound.channels.leftGain } })).toggleStyle(LitCheckbox()).font(.caption11) }) {
             ParameterSlider(label: "Left", value: gain(.left), range: ChannelSettings.gainRange, step: 0.5, labelWidth: 48, format: Format.db)
             ParameterSlider(label: "Right", value: gain(.right), range: ChannelSettings.gainRange, step: 0.5, labelWidth: 48, format: Format.db)
             ParameterSlider(label: "Balance", value: $model.sound.channels.balance, range: -1...1, step: 0.05, percent: true, labelWidth: 48, format: Self.balance)
             HStack { Text("Listen to").font(.label).foregroundStyle(Theme.secondary)
                 Picker("Listen to", selection: $model.sound.channels.monitor) { Text("Stereo").tag(ChannelSettings.Monitor.stereo); Text("Left").tag(ChannelSettings.Monitor.left); Text("Right").tag(ChannelSettings.Monitor.right) }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
-                Toggle("Mono", isOn: $model.sound.channels.mono).toggleStyle(.checkbox).font(.label) }
+                Toggle("Mono", isOn: $model.sound.channels.mono).toggleStyle(LitCheckbox()).font(.label) }
         }
     }
     private func gain(_ c: StereoChannel) -> Binding<Double> { Binding(get: { c == .left ? model.sound.channels.leftGain : model.sound.channels.rightGain }, set: { model.sound.channels.setGain($0, for: c) }) }

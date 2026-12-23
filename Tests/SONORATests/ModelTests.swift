@@ -69,6 +69,11 @@ final class ModelTests: XCTestCase {
         let c = AutomationContext(runningApps: ["zoom"], outputKey: "x", outputTransport: .bluetooth); func win(_ c: AutomationContext, _ p: Set<UUID> = [a, b]) -> UUID? { AutomationResolver.winner(rules, in: c, presets: p)?.id }
         XCTAssertEqual(win(c), rules[0].id); rules[0].enabled = false; XCTAssertEqual(win(c), rules[1].id); XCTAssertEqual(win(c, [a]), rules[2].id, "rules pointing at deleted presets are skipped"); XCTAssertNil(win(.init()))
     }
+    /// Core Audio can block for minutes behind a permission dialog. Quit and Emergency Bypass must not wait for it.
+    func testStopReturnsWhenCoreAudioIsStuck() {
+        let engine = SystemAudioEngine(), release = DispatchSemaphore(value: 0); engine.perform { _ in release.wait() }
+        let t = Date(); XCTAssertFalse(engine.stopNow(timeout: 0.5)); XCTAssertLessThan(Date().timeIntervalSince(t), 1); release.signal(); XCTAssertTrue(engine.stopNow()); XCTAssertEqual(engine.currentInfo().state, .off)
+    }
     func testTapPlanning() {
         func app(_ id: String, _ p: [UInt32]) -> AudioApp { AudioApp(id: id, name: id, path: nil, processes: p, isPlaying: true, isBackground: false) }
         var planner = TapPlanner(); let apps = [app("a", [1]), app("b", [2, 3]), app("c", [4])]

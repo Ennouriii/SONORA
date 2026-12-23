@@ -23,6 +23,13 @@ for id in ids {
 exit(found ? 0 : 1)
 SWIFT
 swift build/select.swift
+# Without the permission macOS shows its dialog and Core Audio blocks. The app must still quit when asked.
+APP=build/dd/Build/Products/Debug/SONORA.app
+SONORA_DATA_DIR="$(mktemp -d)" "$APP/Contents/MacOS/SONORA" & PID=$!
+sleep 8; osascript -e 'tell application id "app.sonora.SONORA" to quit' || echo "ci-audio: quit event failed"
+for i in $(seq 50); do kill -0 $PID 2>/dev/null || break; sleep 0.1; done
+if kill -0 $PID 2>/dev/null; then echo "ci-audio: error: app does not quit while the permission dialog is open"; kill -9 $PID; else echo "ci-audio: app quits while the permission dialog is open (about $((i * 100)) ms)"; fi
+wait $PID 2>/dev/null || true
 for DB in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
   COLS=$(sudo sqlite3 "$DB" "select group_concat(name) from pragma_table_info('access')"); echo "ci-audio: tcc columns $COLS"
   for S in kTCCServiceAudioCapture kTCCServiceMicrophone kTCCServiceScreenCapture; do
@@ -32,4 +39,6 @@ for DB in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/App
   done
 done
 sudo killall tccd || true; sleep 1
-TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -only-testing:SONORATests/SystemAudioTests
+DMG=$(ls build/SONORA-*.dmg 2>/dev/null | head -1 || true)
+if [[ -n "$DMG" ]]; then M=$(mktemp -d); hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$M" >/dev/null; ditto "$M/SONORA.app" /Applications/SONORA.app; hdiutil detach "$M" >/dev/null; echo "ci-audio: installed the app from $DMG"; fi
+TEST_RUNNER_SONORA_APP=/Applications/SONORA.app TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -only-testing:SONORATests/SystemAudioTests

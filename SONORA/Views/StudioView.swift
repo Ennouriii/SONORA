@@ -5,7 +5,7 @@ struct StudioView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar().frame(width: 204).background(Theme.sidebar)
+            Sidebar().frame(width: 218).background(Theme.sidebar)
             Rectangle().fill(Theme.stroke.opacity(0.7)).frame(width: 1)
             Group {
                 switch model.section {
@@ -41,7 +41,7 @@ private struct Sidebar: View {
                     Circle().fill(EngineText.color(model.engineInfo.state)).frame(width: 7, height: 7)
                     Text(EngineText.title(model.engineInfo.state, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary).lineLimit(1)
                     Spacer(minLength: 4)
-                    Toggle("SONORA", isOn: $model.isOn).toggleStyle(.switch).controlSize(.mini).labelsHidden().tint(Theme.accent)
+                    Toggle("SONORA", isOn: $model.isOn).toggleStyle(LitSwitch()).controlSize(.mini)
                 }
                 if let d = model.engineInfo.device, model.isOn { Label(d.name, systemImage: d.transport.symbol).font(.caption11).foregroundStyle(Theme.tertiary).lineLimit(1) }
             }.padding(10).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))

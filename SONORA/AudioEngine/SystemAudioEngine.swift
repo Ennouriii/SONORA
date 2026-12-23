@@ -26,6 +26,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         var permissionSuspect = false
         var restarts = 0
         var ownTaps = 0
+        var slowStart = false                   // set by the UI when starting takes unusually long
     }
     struct Options: Equatable { var outputUID: String?; var bufferFrames = 512 }
 
@@ -85,12 +86,20 @@ final class SystemAudioEngine: @unchecked Sendable {
         queue.async { [self] in self.options = options; self.plan = plan; wanted = true; failures = 0; bringUp() }
     }
     func stop() { queue.async { [self] in wanted = false; restartWork?.cancel(); fadeOut(); teardown(); set(.off) } }
-    /// Synchronous stop for app termination and emergency bypass: when this returns, macOS plays natively again.
-    func stopNow() { queue.sync { wanted = false; restartWork?.cancel(); teardown(); set(.off) } }
+    /// Stop for app termination and emergency bypass: when this returns true, macOS plays natively again.
+    ///
+    /// Core Audio calls can block for as long as the user leaves the capture permission dialog open, so the wait is
+    /// bounded. A blocked start is harmless: taps mute nothing until I/O runs, and the queued stop follows it directly.
+    @discardableResult func stopNow(timeout: Double = 1.5) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in wanted = false; restartWork?.cancel(); teardown(); set(.off); done.signal() }
+        return done.wait(timeout: .now() + timeout) == .success
+    }
+    /// Rebuilds the taps, for example after the user changed the capture permission.
+    func retry() { queue.async { [self] in scheduleRestart("Checking access again", after: 0) } }
 
     func update(options new: Options) { queue.async { [self] in guard new != options else { return }; options = new; if wanted { scheduleRestart("Applying audio settings", after: 0) } } }
     func update(plan new: TapPlan) { queue.async { [self] in apply(new) } }
-    /// Runs `work` while no audio callback can be executing, then resumes. Used to re-initialise plugins.
     func setInsertLatency(_ seconds: Double) { queue.async { [self] in insertLatency = seconds; publishLatency() } }
     /// Swaps the plugin insert and waits until the audio thread has let go of the old one.
     func setInsert(_ render: SNInsertRender?, _ context: UnsafeMutableRawPointer?, released: @escaping () -> Void) {
