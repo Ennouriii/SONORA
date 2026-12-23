@@ -27,7 +27,7 @@ struct ResponseGraph: View {
             let w = g.size.width, h = g.size.height - 16
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, _ in drawGrid(&ctx, w, h) }
-                if showSpectrum { SpectrumLayer(height: h) }
+                if showSpectrum { SpectrumOverlay(settings: model.settings.analyzer).frame(height: h) }
                 Canvas { ctx, _ in
                     if eq.enabled {
                         for (i, b) in eq.bands(channel).enumerated() where b.enabled && b.gain != 0 {
@@ -78,32 +78,11 @@ struct ResponseGraph: View {
     }
 }
 
-/// Spectrum traces behind the curve. Its own view, so 30 fps updates do not redraw the EQ.
-struct SpectrumLayer: View {
-    @Environment(AppModel.self) private var model
-    let height: CGFloat
-    var top: Float = 0, bottom: Float = -90
-    var fill = true
+/// Spectrum traces behind the curve.
+struct SpectrumOverlay: View {
+    let settings: AppSettings.Analyzer
     var body: some View {
-        let s = model.settings.analyzer, pre = model.analyzer.pre, post = model.analyzer.post
-        Canvas { ctx, size in
-            if s.showPre { trace(&ctx, size.width, mono(pre.left, pre.right), Theme.right.opacity(0.55), filled: false) }
-            if s.showPost {
-                trace(&ctx, size.width, mono(post.left, post.right), Theme.secondary.opacity(0.45), filled: fill)
-                if s.peakHold { trace(&ctx, size.width, mono(post.peakLeft, post.peakRight), Theme.secondary.opacity(0.35), filled: false) }
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-    private func mono(_ a: [Float], _ b: [Float]) -> [Float] { a.count == b.count ? zip(a, b).map(max) : a }
-    private func trace(_ ctx: inout GraphicsContext, _ w: CGFloat, _ v: [Float], _ color: Color, filled: Bool) {
-        guard v.count > 1 else { return }
-        let p = Self.path(v, w, height, top, bottom)
-        if filled { var a = p; a.addLine(to: .init(x: w, y: height)); a.addLine(to: .init(x: 0, y: height)); a.closeSubpath(); ctx.fill(a, with: .linearGradient(Gradient(colors: [color, color.opacity(0.08)]), startPoint: .zero, endPoint: .init(x: 0, y: height))) }
-        else { ctx.stroke(p, with: .color(color), lineWidth: 1) }
-    }
-    static func path(_ v: [Float], _ w: CGFloat, _ h: CGFloat, _ top: Float, _ bottom: Float) -> Path {
-        var p = Path()
-        for (i, db) in v.enumerated() { let y = h * CGFloat(min(max((top - db) / (top - bottom), 0), 1)), pt = CGPoint(x: w * CGFloat(i) / CGFloat(v.count - 1), y: y); i == 0 ? p.move(to: pt) : p.addLine(to: pt) }
-        return p
+        let style = SpectrumView.Style(settings: settings)
+        Live(make: { SpectrumView($0, style) }, update: { $0.style = style }).allowsHitTesting(false).accessibilityHidden(true)
     }
 }

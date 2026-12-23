@@ -368,39 +368,6 @@ struct QuietButton: ButtonStyle {
     }
 }
 
-/// Horizontal peak/RMS meter, -60 ... 0 dBFS.
-struct LevelMeter: View {
-    let channel: MeterModel.Channel
-    let label: String
-    static let floor: Float = -60
-    static func x(_ db: Float) -> CGFloat { CGFloat(max(0, min(1, (db - floor) / -floor))) }
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(label).font(.readout).foregroundStyle(Theme.tertiary).frame(width: 10)
-            Canvas { ctx, s in
-                ctx.fill(Path(roundedRect: .init(origin: .zero, size: s), cornerRadius: 2), with: .color(Theme.well))
-                // One path per colour and brightness: resolving a colour costs more than drawing the segments.
-                let n = 60, w = s.width / CGFloat(n), peak = Self.x(channel.peak), rms = Self.x(channel.rms)
-                var lit = [Path(), Path(), Path()], dim = lit
-                for i in 0..<n {
-                    let p = (CGFloat(i) + 0.5) / CGFloat(n)
-                    guard p <= peak else { break }
-                    let zone = p > Self.x(-3) ? 2 : p > Self.x(-12) ? 1 : 0, r = CGRect(x: CGFloat(i) * w + 0.5, y: 1.5, width: w - 1, height: s.height - 3)
-                    if p <= rms { lit[zone].addRect(r) } else { dim[zone].addRect(r) }
-                }
-                for (zone, color) in [Theme.ok, Theme.accent, Theme.danger].enumerated() {
-                    if !lit[zone].isEmpty { ctx.fill(lit[zone], with: .color(color)) }
-                    if !dim[zone].isEmpty { ctx.fill(dim[zone], with: .color(color.opacity(0.45))) }
-                }
-                let h = Self.x(channel.hold) * s.width
-                if h > 2 { ctx.fill(Path(.init(x: h - 1.5, y: 1, width: 1.5, height: s.height - 2)), with: .color(Theme.text)) }
-            }.frame(height: 12)
-            Text(channel.hold <= -89 ? "−∞" : String(format: "%.1f", channel.hold)).font(.readout).foregroundStyle(Theme.secondary).frame(width: 38, alignment: .trailing)
-        }
-        .accessibilityElement().accessibilityLabel("\(label) level").accessibilityValue("\(Int(channel.peak)) decibels")
-    }
-}
-
 struct MeterScale: View {
     var body: some View {
         GeometryReader { g in
@@ -429,14 +396,3 @@ struct PresetPicker: View {
         }.labelsHidden().controlSize(.small)
     }
 }
-
-/// Keeps meters / analyzer running only while the view is on screen.
-struct LiveData: ViewModifier {
-    @Environment(AppModel.self) private var model
-    var meters = true, spectrum = false
-    func body(content: Content) -> some View {
-        content.onAppear { if meters { model.meters.attach() }; if spectrum { model.analyzer.attach() } }
-            .onDisappear { if meters { model.meters.detach() }; if spectrum { model.analyzer.detach() } }
-    }
-}
-extension View { func live(meters: Bool = true, spectrum: Bool = false) -> some View { modifier(LiveData(meters: meters, spectrum: spectrum)) } }

@@ -8,7 +8,7 @@ struct DashboardView: View {
             EngineBanner()
             HStack(alignment: .top, spacing: 14) { MasterPanel(); ChannelPanel().frame(width: 330) }.fixedSize(horizontal: false, vertical: true)
             Panel(title: "Current sound", trailing: { PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 180) }) {
-                ResponseGraph(showSpectrum: model.settings.analyzer.enabled, interactive: false).frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 6)).live(meters: false, spectrum: true)
+                ResponseGraph(showSpectrum: model.settings.analyzer.enabled, interactive: false).frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 6))
                 HStack(spacing: 18) {
                     fact("Profile", model.activeProfileDescription)
                     fact("Effects", model.sound.effects.activeNames.isEmpty ? "None" : model.sound.effects.activeNames.joined(separator: ", "))
@@ -18,7 +18,7 @@ struct DashboardView: View {
                 }
             }
             EngineHealthPanel()
-        }.live()
+        }
     }
     private func fact(_ a: String, _ b: String) -> some View { VStack(alignment: .leading, spacing: 2) { Text(a).font(.caption11).foregroundStyle(Theme.tertiary); Text(b).font(.label).foregroundStyle(Theme.text).lineLimit(1) } }
 }
@@ -80,9 +80,12 @@ struct MasterPanel: View {
         @Bindable var model = model
         Panel(title: "Output", trailing: {
             if model.meters.isClipping { Button("Clipped") { model.meters.resetClip() }.buttonStyle(QuietButton(danger: true)).help("The signal went over full scale with the limiter off") }
-            Text(model.meters.limiterReduction > 0.1 ? String(format: "Limiting −%.1f dB", model.meters.limiterReduction) : "Limiter idle").font(.readout).foregroundStyle(model.meters.limiterReduction > 0.1 ? Theme.accent : Theme.tertiary)
+            LiveText(label: "Limiter") { m in
+                let r = m.meters.limiterReduction
+                return r > 0.1 ? (String(format: "Limiting −%.1f dB", r), Ink.accent) : ("Limiter idle", Ink.tertiary)
+            }.frame(width: 120)
         }) {
-            VStack(spacing: 5) { LevelMeter(channel: model.meters.output[0], label: "L"); LevelMeter(channel: model.meters.output[1], label: "R"); MeterScale() }
+            VStack(spacing: 5) { LevelMeter(.output, 0); LevelMeter(.output, 1); MeterScale() }
             HStack(spacing: 10) {
                 Button { model.master.muted.toggle() } label: { Image(systemName: model.master.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 16, height: 14) }.buttonStyle(QuietButton(prominent: model.master.muted)).accessibilityLabel(model.master.muted ? "Unmute" : "Mute")
                 HorizontalSlider(value: $model.master.gain, range: MasterSettings.floor...model.master.maximum, reset: 0, label: "Output gain", format: Format.db)
@@ -118,16 +121,22 @@ struct ChannelPanel: View {
 struct EngineHealthPanel: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        let i = model.engineInfo, s = model.meters.stats
+        let i = model.engineInfo
         Panel("Engine") {
             HStack(alignment: .top, spacing: 0) {
-                cell("Audio thread load", String(format: "%.1f %%", s.load * 100), "peak \(String(format: "%.0f", s.peakLoad * 100)) %")
-                cell("SONORA CPU", String(format: "%.0f %%", model.meters.processCPU), "of one core")
-                cell("Latency", i.state.isRunning ? String(format: "%.1f ms", i.latencyMs) : "–", "from the app to the output")
-                cell("Dropouts", "\(s.discontinuities + s.overruns)", "since launch")
-                cell("Reconnects", "\(i.restarts)", "since launch")
+                cell("Audio thread load", "of the time available") { String(format: "%.1f %%", $0.meters.stats.load * 100) }
+                cell("SONORA CPU", "of one core") { String(format: "%.0f %%", $0.meters.processCPU) }
+                cell("Latency", "\(String(format: "%.1f", i.addedMs)) ms of it from SONORA") { $0.engineInfo.state.isRunning ? String(format: "%.1f ms", $0.engineInfo.latencyMs) : "–" }
+                cell("Dropouts", "since launch") { let s = $0.meters.stats; return "\(s.discontinuities + s.overruns)" }
+                cell("Reconnects", "since launch") { "\($0.engineInfo.restarts)" }
             }
         }
     }
-    private func cell(_ t: String, _ v: String, _ n: String) -> some View { VStack(alignment: .leading, spacing: 2) { Text(t).font(.caption11).foregroundStyle(Theme.tertiary); Text(v).font(.system(size: 15, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text); Text(n).font(.caption11).foregroundStyle(Theme.tertiary) }.frame(maxWidth: .infinity, alignment: .leading) }
+    private func cell(_ t: String, _ note: String, _ value: @escaping @MainActor (AppModel) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(t).font(.caption11).foregroundStyle(Theme.tertiary)
+            LiveText(label: t, font: .monospacedDigitSystemFont(ofSize: 15, weight: .medium), alignment: .left, interval: 0.5) { (value($0), Ink.text) }
+            Text(note).font(.caption11).foregroundStyle(Theme.tertiary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 }

@@ -36,6 +36,16 @@ struct PluginRecord: Codable, Hashable, Identifiable {
     var state: Data?
 }
 
+/// How sound gets from the apps to the output device.
+enum CaptureRoute: String, Codable, CaseIterable, Hashable {
+    case mix        // macOS mixes everything for us; capture and playback in one aggregate device
+    case stream     // tap on the output device's own stream; capture and playback in one aggregate device
+    case split      // the same tap captured on its own, and the output device played directly
+}
+
+/// The fastest settings that ran without a fault on one output device, found by the latency test.
+struct LatencySetup: Codable, Hashable { var route: CaptureRoute; var frames: Int }
+
 struct AppSettings: Codable, Hashable {
     enum Appearance: String, Codable, CaseIterable { case dark, light, system }
     enum Quality: String, Codable, CaseIterable { case efficient, standard, high }
@@ -52,6 +62,7 @@ struct AppSettings: Codable, Hashable {
     var menuBarOnly = false
     var outputUID: String?                      // nil follows the macOS default output
     var bufferFrames = 512
+    var latencySetups: [String: LatencySetup] = [:]     // by device UID; other devices use `bufferFrames`
     var quality = Quality.standard
     var lowCPU = false
     var analyzer = Analyzer()
@@ -61,7 +72,7 @@ struct AppSettings: Codable, Hashable {
     var appearance = Appearance.dark
     var shortcuts: [String: Shortcut] = [:]
     var defaultPresetID: UUID?
-    static let bufferSizes = [128, 256, 512, 1024, 2048]
+    static let bufferSizes = [64, 128, 256, 512, 1024, 2048]
 }
 
 struct Configuration: Codable, Equatable {

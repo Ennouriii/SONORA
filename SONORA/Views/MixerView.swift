@@ -15,7 +15,7 @@ struct MixerView: View {
                 Text("Apps you leave untouched share one capture path. Changing an app’s volume, mute or profile gives it its own path, which interrupts processing for a moment the first time. Up to \(TapPlanner.capacity) apps can have their own path.\n\nLevel meters appear only for apps with their own path; the others show whether they are playing. Safari and other apps built on WebKit play through a shared system process, so macOS does not let them be separated.")
                     .font(.label).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }.live()
+        }.background(Live(make: { m in let v = VisibilityView(m); v.changed = { [weak m] in m?.mixerIsVisible = $0 }; return v }))
     }
 }
 
@@ -30,7 +30,7 @@ private struct AppRow: View {
                 Text(app.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 5) {
                     Circle().fill(app.isPlaying ? Theme.ok : Theme.stroke).frame(width: 6, height: 6)
-                    if let level = model.sourceLevel(for: app), !excluded { ActivityBar(level: level).frame(width: 70, height: 4) } else { Text(app.isPlaying ? "Playing" : "Idle").font(.caption11).foregroundStyle(Theme.tertiary) }
+                    if let slot = model.meterSlot(for: app), !excluded { ActivityBar(slot: slot).id(slot).frame(width: 70, height: 4) } else { Text(app.isPlaying ? "Playing" : "Idle").font(.caption11).foregroundStyle(Theme.tertiary) }
                 }
             }.frame(width: 150, alignment: .leading)
             Button { edit { $0.muted.toggle() } } label: { Image(systemName: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 16, height: 14) }.buttonStyle(QuietButton(prominent: mix.muted)).disabled(excluded).accessibilityLabel(mix.muted ? "Unmute \(app.name)" : "Mute \(app.name)")
@@ -46,6 +46,6 @@ private struct AppRow: View {
 }
 
 private struct ActivityBar: View {
-    let level: Float
-    var body: some View { GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Theme.well); Capsule().fill(Theme.ok).frame(width: g.size.width * LevelMeter.x(level)) } } }
+    let slot: Int
+    var body: some View { Live(make: { m in LiveBarView(m, .leading) { [slot] in (LevelMeter.x($0.meters.sourceLevels[slot] ?? -90), Ink.ok) } }).accessibilityHidden(true) }
 }

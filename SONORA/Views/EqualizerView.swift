@@ -15,7 +15,7 @@ struct EqualizerView: View {
                 Button("Save as Preset…") { SavePresetPrompt.run(model) }.buttonStyle(QuietButton())
             }.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)
             VStack(spacing: 12) {
-                ResponseGraph(showSpectrum: model.settings.analyzer.overlayOnCurve && model.settings.analyzer.enabled).frame(minHeight: 150, idealHeight: 240).clipShape(RoundedRectangle(cornerRadius: 6)).live(spectrum: true)
+                ResponseGraph(showSpectrum: model.settings.analyzer.overlayOnCurve && model.settings.analyzer.enabled).frame(minHeight: 150, idealHeight: 240).clipShape(RoundedRectangle(cornerRadius: 6))
                 HStack(spacing: 14) {
                     Toggle("Link left and right", isOn: Binding(get: { model.sound.eq.linked }, set: model.setEQLinked)).toggleStyle(LitCheckbox()).font(.label)
                     if !model.sound.eq.linked {

@@ -5,8 +5,10 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var confirmReset = false
+    @State private var showsLatency = false
     var body: some View {
         Page("Settings") { general; audio; shortcuts; configuration; privacy }
+            .sheet(isPresented: $showsLatency) { LatencyView() }
             .confirmationDialog("Reset SONORA to its original settings?", isPresented: $confirmReset) { Button("Reset", role: .destructive) { model.resetApplication() } } message: { Text("Your presets, device profiles and rules are removed. A backup is saved first.") }
     }
     private var general: some View {
@@ -28,11 +30,28 @@ struct SettingsView: View {
         return Panel("Audio") {
             SettingRow(title: "Output device", detail: "Where SONORA sends processed audio. The macOS selection is not changed.") { Picker("Output device", selection: $model.settings.outputUID) { Text("macOS default output").tag(String?.none); ForEach(model.devices) { Text($0.name).tag(String?.some($0.uid)) } }.labelsHidden().frame(width: 200) }
             SettingRow(title: "Buffer size", detail: "Smaller buffers reduce latency and need more CPU. Increase it if you hear crackling.") { Picker("Buffer size", selection: $model.settings.bufferFrames) { ForEach(AppSettings.bufferSizes, id: \.self) { Text(bufferLabel($0)).tag($0) } }.labelsHidden().frame(width: 200) }
+            latency
             SettingRow(title: "Processing quality", detail: "High updates filters more often while you move controls and makes the limiter catch peaks between samples.") { Picker("Processing quality", selection: $model.settings.quality) { Text("Efficient").tag(AppSettings.Quality.efficient); Text("Standard").tag(AppSettings.Quality.standard); Text("High").tag(AppSettings.Quality.high) }.labelsHidden().frame(width: 200) }
             SwitchRow(title: "Low CPU mode", detail: "Uses a larger buffer, slower meters and a smaller spectrum, and turns ambience off.", isOn: $model.settings.lowCPU)
             SwitchRow(title: "Load device profiles automatically", isOn: $model.settings.autoDeviceProfiles)
             SwitchRow(title: "Automation rules", isOn: $model.settings.automationEnabled)
         }
+    }
+    @ViewBuilder private var latency: some View {
+        let i = model.engineInfo, tuned = i.device.flatMap { model.settings.latencySetups[$0.uid] }
+        SettingRow(title: "Latency", detail: latencyDetail(i, tuned)) {
+            HStack(spacing: 6) {
+                if tuned != nil, let uid = i.device?.uid { Button("Use Standard") { model.forgetMeasuredSetup(uid) }.buttonStyle(QuietButton()) }
+                Button("Measure Latency…") { showsLatency = true }.buttonStyle(QuietButton())
+            }
+        }
+    }
+    private func latencyDetail(_ i: SystemAudioEngine.Info, _ tuned: LatencySetup?) -> String {
+        let now = i.state.isRunning ? "SONORA adds \(String(format: "%.1f", i.addedMs)) ms. " : ""
+        guard let d = i.device, let tuned else { return now + "Finds the fastest setup that runs cleanly on the current output." }
+        if model.settings.lowCPU { return now + "The measured setup for \(d.name) is not used in Low CPU mode." }
+        if tuned.route != i.route, let why = i.routeProblem { return now + "The measured setup for \(d.name) cannot be used now: \(why)" }
+        return now + "Measured setup for \(d.name): \(tuned.route.title.lowercased()), \(i.relief > 1 ? "buffer raised to \(i.bufferFrames) frames after dropouts" : "\(tuned.frames) frames"). It replaces the buffer size above."
     }
     private func bufferLabel(_ n: Int) -> String { "\(n) frames (\(String(format: "%.1f", Double(n) / model.engineInfo.sampleRate * 1000)) ms)" }
     private var shortcuts: some View {

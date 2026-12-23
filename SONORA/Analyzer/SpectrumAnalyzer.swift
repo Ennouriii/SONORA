@@ -1,7 +1,6 @@
 //  SpectrumAnalyzer.swift — FFT of the audio the kernel actually captured and produced.
 import Accelerate
 import Foundation
-import Observation
 
 /// Pure FFT-to-display conversion; unit-tested without audio hardware.
 final class SpectrumProcessor {
@@ -56,33 +55,37 @@ struct SpectrumFrame: Equatable {
     var left: [Float] = [], right: [Float] = [], peakLeft: [Float] = [], peakRight: [Float] = []
 }
 
-/// Drives the FFT at the chosen refresh rate while at least one view is showing it.
-@MainActor @Observable
+/// Drives the FFT at the chosen refresh rate while at least one view that shows it is on screen.
+@MainActor
 final class SpectrumAnalyzer {
     nonisolated static let grid = FrequencyResponse.grid(180)
     private(set) var pre = SpectrumFrame()
     private(set) var post = SpectrumFrame()
 
-    @ObservationIgnored private let kernel: OpaquePointer
-    @ObservationIgnored private let queue = DispatchQueue(label: "sonora.analyzer", qos: .userInteractive)
-    @ObservationIgnored private var timer: DispatchSourceTimer?
-    @ObservationIgnored private var viewers = 0
-    @ObservationIgnored private var settings = AppSettings.Analyzer()
-    @ObservationIgnored private var lowCPU = false
-    @ObservationIgnored private var waiting: (SpectrumFrame?, SpectrumFrame?)?
+    private let kernel: OpaquePointer
+    private let queue = DispatchQueue(label: "sonora.analyzer", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var views: [LiveView] = [], sampleUsers = 0
+    private var settings = AppSettings.Analyzer()
+    private var lowCPU = false
+    private var waiting: (SpectrumFrame?, SpectrumFrame?)?
     /// While meters run, a new frame waits for their next update, so the window redraws once for both.
-    @ObservationIgnored var metersAreRunning: () -> Bool = { false }
+    var metersAreRunning: () -> Bool = { false }
     func showWaitingFrame() {
         guard let (a, b) = waiting else { return }
         waiting = nil
         if let a, a != pre { pre = a }
         if let b, b != post { post = b }
+        LiveView.refresh(views)
     }
 
     init(kernel: OpaquePointer) { self.kernel = kernel }
 
-    func attach() { viewers += 1; restart() }
-    func detach() { viewers = max(0, viewers - 1); restart() }
+    func attach(_ v: LiveView) { views.append(v); if views.count == 1 { restart() } }
+    func detach(_ v: LiveView) { views.removeAll { $0 === v }; if views.isEmpty { restart() } }
+    /// The stereo field reads recent samples itself and needs no FFT.
+    func useSamples(_ on: Bool) { sampleUsers += on ? 1 : -1; keepSamples() }
+    private func keepSamples() { sn_kernel_set_analyzer_enabled(kernel, sampleUsers > 0 || (!views.isEmpty && settings.enabled)) }
     func configure(_ s: AppSettings.Analyzer, lowCPU: Bool) {
         guard s != settings || lowCPU != self.lowCPU else { return }
         settings = s; self.lowCPU = lowCPU; restart()
@@ -90,9 +93,8 @@ final class SpectrumAnalyzer {
 
     private func restart() {
         timer?.cancel(); timer = nil
-        let on = viewers > 0 && settings.enabled
-        sn_kernel_set_analyzer_enabled(kernel, on)
-        guard on else { waiting = nil; pre = .init(); post = .init(); return }
+        keepSamples()
+        guard !views.isEmpty, settings.enabled else { waiting = nil; pre = .init(); post = .init(); LiveView.refresh(views); return }
         let s = settings, size = lowCPU ? min(s.fftSize, 2048) : s.fftSize, rate = lowCPU ? min(s.refreshRate, 15) : s.refreshRate
         guard let worker = Worker(kernel: kernel, size: size, settings: s, interval: 1 / Double(rate)) else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)

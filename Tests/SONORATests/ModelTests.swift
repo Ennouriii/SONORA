@@ -99,4 +99,44 @@ final class ModelTests: XCTestCase {
         XCTAssertThrowsError(try ImpulseResponse.load(try write("s.wav", rate: 48000, channels: 1, frames: 100) { _ in 0 }, sampleRate: 48000, normalize: true)); XCTAssertThrowsError(try ImpulseResponse.load(try write("l.wav", rate: 8000, channels: 1, frames: 8000 * 7) { _ in 0.1 }, sampleRate: 48000, normalize: true))
         let junk = folder.appendingPathComponent("j.wav"); try Data("nope".utf8).write(to: junk); XCTAssertThrowsError(try ImpulseResponse.load(junk, sampleRate: 48000, normalize: true)); XCTAssertThrowsError(try ImpulseResponse.load(folder.appendingPathComponent("x.mp3"), sampleRate: 48000, normalize: true))
     }
+
+    // MARK: Latency
+
+    private func noise(_ n: Int) -> [Float] { LatencyTest.noise(seconds: 1 + n / 48000, rate: 48000).dropFirst(44).withUnsafeBytes { Array($0.bindMemory(to: Int16.self).prefix(n)).map { Float($0) / 32768 } } }
+
+    func testDelayAnalysis() {
+        let x = noise(48000), late = [Float](repeating: 0, count: 1147) + x.dropLast(1147).map { $0 * 0.5 }
+        let clean = DelayAnalysis.compare(original: x, played: late, limit: 12000); XCTAssertEqual(Set(clean.delays), [1147]); XCTAssertEqual(clean.damaged, 0); XCTAssertGreaterThan(clean.compared, 100)
+        var hole = late; for i in 9000..<9064 { hole[i] = 0 }; let found = DelayAnalysis.compare(original: x, played: hole, limit: 12000).damaged; XCTAssertTrue((1...2).contains(found), "\(found)")
+        XCTAssertTrue(DelayAnalysis.compare(original: x, played: [Float](repeating: 0, count: 48000), limit: 12000).delays.isEmpty)
+    }
+    /// Capture and playback on two devices: the ring between them must neither lose nor repeat a sample, whatever the order of the callbacks.
+    func testSplitRouteIsSampleExact() {
+        for (capture, play) in [(128, 128), (512, 128), (100, 128), (32, 64)] {
+            let kernel = sn_kernel_create(), io = sn_io_create(kernel); defer { sn_io_destroy(io); sn_kernel_destroy(kernel) }
+            sn_kernel_prepare(kernel, 48000, 4096); var p = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); sn_kernel_set_params(kernel, &p); sn_kernel_set_gate(kernel, true); sn_kernel_snap(kernel)
+            var layout = SNIOLayout(); layout.tapCount = 1; layout.outputChannel.1 = 1; sn_io_configure(io, layout, 48000)
+            let x = noise(60000); var y: [Float] = [], sent = 0, random = SystemRandomNumberGenerator()
+            var input = [Float](repeating: 0, count: capture * 2), output = [Float](repeating: 0, count: play * 2)
+            while sent + capture <= x.count {
+                for i in 0..<capture { input[2 * i] = x[sent + i]; input[2 * i + 1] = x[sent + i] }; sent += capture
+                input.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); _ = sn_io_capture_proc(0, &t, &l, &t, &l, &t, UnsafeMutableRawPointer(io)) }
+                // The playback side runs up to a quarter of a buffer early or late.
+                while y.count + play + Int.random(in: 0...play / 4, using: &random) <= sent {
+                    output.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); _ = sn_io_play_proc(0, &t, &l, &t, &l, &t, UnsafeMutableRawPointer(io)) }
+                    for i in 0..<play { y.append(output[2 * i]) }
+                }
+            }
+            let r = DelayAnalysis.compare(original: Array(x.dropFirst(8000)), played: Array(y.dropFirst(8000)), limit: 2000)
+            XCTAssertEqual(Set(r.delays).count, 1, "\(capture)/\(play): \(r.delays)"); XCTAssertEqual(r.damaged, 0, "\(capture)/\(play)"); XCTAssertGreaterThan(r.compared, 500)
+        }
+    }
+    func testHeadphoneSearch() {
+        let all = HeadphoneDatabase.bundled.profiles; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
+        let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
+    }
+    func testMeasuredSetupIsUsedOnItsDeviceOnly() {
+        let o = SystemAudioEngine.Options(bufferFrames: 512, tuned: ["speakers": .init(route: .split, frames: 64)])
+        XCTAssertEqual(o.setup(for: "speakers"), .init(route: .split, frames: 64)); XCTAssertEqual(o.setup(for: "headphones"), .init(route: .mix, frames: 512))
+    }
 }

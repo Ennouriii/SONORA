@@ -50,6 +50,9 @@ final class AppModel {
     private(set) var impulseInfo: ImpulseResponse.Info?
     private(set) var impulseError: String?
     private(set) var refusedShortcuts: [ShortcutAction] = []
+    struct LatencyState: Equatable { var progress: Double?; var step = ""; var report: LatencyTest.Report?; var problem: String? }
+    var latency = LatencyState()
+    var isMeasuring: Bool { latency.progress != nil }
     var message: UserMessage?
     struct UserMessage: Identifiable, Equatable { let id = UUID(); var title: String; var body: String }
 
@@ -65,6 +68,9 @@ final class AppModel {
     @ObservationIgnored private var hotKeys: HotKeys?
     @ObservationIgnored private var listeners: PropertyListeners?
     @ObservationIgnored private var refreshTimer: Timer?
+    @ObservationIgnored private var seconds = 0
+    @ObservationIgnored var mixerIsVisible = false { didSet { if mixerIsVisible, !oldValue { refreshApps() } } }
+    @ObservationIgnored private var latencyTest: LatencyTest?
     @ObservationIgnored private var tokens: [NSObjectProtocol] = []
     @ObservationIgnored private var listeningAttenuation = 0.0
     @ObservationIgnored private var impulseKey = ""
@@ -107,6 +113,7 @@ final class AppModel {
         }
         tokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if self?.engineInfo.permissionSuspect == true { self?.engine.retry() } } })
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.everySecond() } }
+        refreshTimer?.tolerance = 0.2
         hotKeys = HotKeys { [weak self] in self?.perform($0) }
         refusedShortcuts = hotKeys?.register(settings.shortcuts) ?? []
         applyAppearance()
@@ -145,11 +152,12 @@ final class AppModel {
     // MARK: Engine
 
     var isOn: Bool { get { settings.engineEnabled } set { settings.engineEnabled = newValue } }
-    private var engineOptions: SystemAudioEngine.Options { .init(outputUID: settings.outputUID, bufferFrames: settings.lowCPU ? max(settings.bufferFrames, 1024) : settings.bufferFrames) }
+    private var engineOptions: SystemAudioEngine.Options { .init(outputUID: settings.outputUID, bufferFrames: settings.lowCPU ? max(settings.bufferFrames, 1024) : settings.bufferFrames, tuned: settings.lowCPU ? [:] : settings.latencySetups) }
     private func startEngine() { push(); engine.start(engineOptions, plan: planner.plan(apps: apps, settings: appSettings)) }
 
     /// Tears the audio path down immediately. macOS plays every application natively again.
     func emergencyBypass() {
+        latencyTest?.cancel()
         let stopped = engine.stopNow()
         settings.engineEnabled = false
         message = stopped ? nil : .init(title: "Core Audio is not responding", body: "SONORA disconnects as soon as it answers. If you hear nothing, quit SONORA: macOS then plays every app directly.")
@@ -166,16 +174,19 @@ final class AppModel {
 
     /// Sends the complete parameter set to the audio thread.
     private func push() {
+        if isMeasuring { var plain = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); sn_kernel_set_params(engine.kernel, &plain); return }
         let current = previewing.map { p in var s = sound; s.apply(p); return s } ?? sound
         let byID = Dictionary(presets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let sources = planner.slots.map { key, slot in let s = appSettings[key] ?? AppMixSettings(name: key); return KernelParameters.Source(index: slot, settings: s, preset: s.presetID.flatMap { byID[$0] }) }
         var p = KernelParameters.build(sound: current, master: master, bypass: bypass, headphone: selectedHeadphone, sources: sources, quality: settings.quality, lowCPU: settings.lowCPU, listeningAttenuation: listeningAttenuation)
         sn_kernel_set_params(engine.kernel, &p)
     }
-    private func replan() { let plan = planner.plan(apps: apps, settings: appSettings); push(); engine.update(plan: plan) }
+    private func replan() { let plan = planner.plan(apps: apps, settings: appSettings); push(); if !isMeasuring { engine.update(plan: plan) } }
 
+    /// macOS announces new audio processes itself. Whether each one is playing matters only while the mixer shows it.
     private func everySecond() {
-        refreshApps()
+        seconds += 1
+        if mixerIsVisible || seconds % 10 == 0 { refreshApps() }
         if engineInfo.state == .starting, !engineInfo.slowStart, Date().timeIntervalSince(stateSince) > 2 { engineInfo.slowStart = true }
         if sound.effects.loudness.enabled || appSettings.values.contains(where: { $0.processing == .preset }) {
             let device = engineInfo.device
@@ -188,8 +199,9 @@ final class AppModel {
     }
 
     private func settingsChanged(from old: AppSettings) {
-        if settings.engineEnabled != old.engineEnabled { settings.engineEnabled ? startEngine() : engine.stop() }
-        else if settings.outputUID != old.outputUID || settings.bufferFrames != old.bufferFrames || settings.lowCPU != old.lowCPU { engine.update(options: engineOptions) }
+        if isMeasuring { if settings.engineEnabled != old.engineEnabled || settings.outputUID != old.outputUID { latencyTest?.cancel() } }      // the engine follows when the test ends
+        else if settings.engineEnabled != old.engineEnabled { settings.engineEnabled ? startEngine() : engine.stop() }
+        else if settings.latencySetups != old.latencySetups || settings.outputUID != old.outputUID || settings.bufferFrames != old.bufferFrames || settings.lowCPU != old.lowCPU { engine.update(options: engineOptions) }
         if settings.quality != old.quality || settings.lowCPU != old.lowCPU { push() }
         analyzer.configure(settings.analyzer, lowCPU: settings.lowCPU)
         meters.rate = settings.lowCPU ? 12 : 30
@@ -265,7 +277,8 @@ final class AppModel {
     }
     func mix(for app: AudioApp) -> AppMixSettings { appSettings[app.id] ?? AppMixSettings(name: app.name) }
     func setMix(_ s: AppMixSettings, for app: AudioApp) { appSettings[app.id] = s.isDefault ? nil : s }
-    func sourceLevel(for app: AudioApp) -> Float? { planner.slots[app.id].flatMap { slot in engineInfo.ownTaps > 0 ? meters.sourceLevels[slot] ?? -90 : nil } }
+    /// Where the meters keep the level of an app that has its own capture path.
+    func meterSlot(for app: AudioApp) -> Int? { engineInfo.ownTaps > 0 ? planner.slots[app.id] : nil }
 
     // MARK: Equalizer
 
@@ -302,10 +315,41 @@ final class AppModel {
     func deletePreset(_ id: UUID) { presets.removeAll { $0.id == id && !$0.isFactory }; if activePreset == nil { activePresetID = nil } }
     func restoreFactoryPresets() { presets = PresetLibrary.restoringFactory(presets) }
 
+    // MARK: Latency
+
+    var latencyReportFile: URL { store.file.deletingLastPathComponent().appendingPathComponent("Latency Report.txt") }
+    func measureLatency() {
+        guard !isMeasuring else { return }
+        latency = .init(progress: 0, step: "Preparing")
+        meters.statsArePaused = true; push()
+        let test = LatencyTest(engine: engine, outputUID: settings.outputUID)
+        latencyTest = test
+        test.run { [weak self] e in DispatchQueue.main.async { MainActor.assumeIsolated { self?.latencyTestDid(e) } } }
+    }
+    func stopMeasuring() { latencyTest?.cancel() }
+    private func latencyTestDid(_ e: LatencyTest.Event) {
+        switch e {
+        case .progress(let p, let step): latency.progress = p; latency.step = step; return
+        case .finished(let r):
+            latency = .init(report: r)
+            do { try Data(r.text.utf8).write(to: latencyReportFile, options: .atomic) } catch { latency.problem = "The report could not be saved: \(error.localizedDescription)" }
+        case .failed(let why): latency = .init(problem: why)
+        }
+        latencyTest = nil; meters.statsArePaused = false
+        if isOn { startEngine() } else { push(); engine.stop() }
+    }
+    /// Uses the fastest clean setup on the device it was measured on.
+    func useMeasuredSetup() {
+        guard let r = latency.report, let best = r.best else { return }
+        var s = settings; s.latencySetups[r.deviceUID] = best.setup; s.lowCPU = false; settings = s
+    }
+    func forgetMeasuredSetup(_ uid: String) { settings.latencySetups[uid] = nil }
+
     // MARK: Headphones and impulse responses
 
     var selectedHeadphone: HeadphoneProfile? { sound.headphone.profileID.flatMap { id in headphones.first { $0.id == id } ?? HeadphoneDatabase.bundled.profiles.first { $0.id == id } } }
 
+    func chooseHeadphoneFiles() { let u = open([.plainText], multiple: true); if !u.isEmpty { importHeadphoneProfiles(u) } }
     func importHeadphoneProfiles(_ urls: [URL]) {
         var problems: [String] = []
         for url in urls {

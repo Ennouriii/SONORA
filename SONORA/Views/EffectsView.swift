@@ -7,7 +7,7 @@ struct EffectsView: View {
         Page(title: "Audio Effects", actions: { Button("Turn All Off") { for off in EffectsView.switches { model.sound.effects[keyPath: off] = false } }.buttonStyle(QuietButton()).disabled(model.sound.effects.activeNames.isEmpty) }) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 370), spacing: 14, alignment: .top)], spacing: 14) { ToneCards(); DynamicsCards() }
             ConvolutionPanel()
-        }.live()
+        }
     }
     private static let switches: [WritableKeyPath<EffectsSettings, Bool>] = [\.leveler.enabled, \.bass.enabled, \.clarity.enabled, \.treble.enabled, \.loudness.enabled, \.voice.enabled, \.compressor.enabled, \.night.enabled, \.stereo.enabled]
 }
@@ -21,7 +21,7 @@ private struct ToneCards: View {
             ParameterSlider(label: "Target level", value: fx.leveler.target, range: -36 ... -8, reset: -18, format: Format.db)
             ParameterSlider(label: "Response speed", value: fx.leveler.speed, range: 0...1, reset: 0.4, step: 0.05, percent: true, format: Format.percent)
             ParameterSlider(label: "Maximum boost", value: fx.leveler.maxGain, range: 0...18, reset: 12, format: Format.db)
-            Readout("Current gain", Format.db(Double(model.meters.levelerGain)))
+            LiveReadout("Current gain") { Format.db(Double($0.meters.levelerGain)) }
         }
         EffectCard("Bass Boost", "Low shelf below the chosen frequency.", fx.bass.enabled) {
             ParameterSlider(label: "Intensity", value: fx.bass.gain, range: 0...15, reset: 6, step: 0.5, format: Format.db)
@@ -55,7 +55,7 @@ private struct DynamicsCards: View {
             ParameterSlider(label: "Attack", value: fx.compressor.attack, range: 0.1...100, reset: 10, logarithmic: true, format: { String(format: "%.1f ms", $0) })
             ParameterSlider(label: "Release", value: fx.compressor.release, range: 10...1000, reset: 120, step: 10, logarithmic: true, format: { String(format: "%.0f ms", $0) })
             ParameterSlider(label: "Makeup gain", value: fx.compressor.makeup, range: 0...18, reset: 3, step: 0.5, format: Format.db)
-            ReductionMeter(value: model.meters.compressorReduction)
+            ReductionMeter { $0.compressorReduction }
         }
         EffectCard("Night Mode", "Tames peaks, lifts quiet passages and reduces deep bass.", fx.night.enabled) {
             ParameterSlider(label: "Intensity", value: fx.night.amount, range: 0...1, reset: 0.5, step: 0.05, percent: true, format: Format.percent)
@@ -68,7 +68,7 @@ private struct DynamicsCards: View {
         EffectCard("Limiter", "Last stage. Catches peaks 1.5 ms ahead so the output never clips.", $model.master.limiter.enabled) {
             ParameterSlider(label: "Ceiling", value: $model.master.limiter.ceiling, range: -12...0, reset: -0.3, step: 0.1, format: Format.db)
             ParameterSlider(label: "Release", value: $model.master.limiter.release, range: 10...500, reset: 80, step: 10, logarithmic: true, format: { String(format: "%.0f ms", $0) })
-            ReductionMeter(value: model.meters.limiterReduction)
+            ReductionMeter { $0.limiterReduction }
         }
     }
 }
@@ -86,19 +86,21 @@ struct EffectCard<Content: View>: View {
     }
 }
 
-struct Readout: View {
-    let label: String, value: String
-    init(_ l: String, _ v: String) { label = l; value = v }
-    var body: some View { HStack { Text(label).font(.label).foregroundStyle(Theme.secondary); Spacer(); Text(value).font(.readout).foregroundStyle(Theme.text) } }
+struct LiveReadout: View {
+    let label: String
+    let value: @MainActor (AppModel) -> String
+    init(_ l: String, _ v: @escaping @MainActor (AppModel) -> String) { label = l; value = v }
+    var body: some View { HStack { Text(label).font(.label).foregroundStyle(Theme.secondary); Spacer(); LiveText(label: label) { [value] in (value($0), Ink.text) }.frame(width: 90) } }
 }
 
 struct ReductionMeter: View {
-    let value: Float
+    let read: @MainActor (MeterModel) -> Float
+    init(_ read: @escaping @MainActor (MeterModel) -> Float) { self.read = read }
     var body: some View {
         HStack(spacing: 10) {
             Text("Gain reduction").font(.label).foregroundStyle(Theme.secondary).frame(width: 116, alignment: .leading)
-            GeometryReader { g in ZStack(alignment: .trailing) { RoundedRectangle(cornerRadius: 2).fill(Theme.well); RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: g.size.width * CGFloat(min(max(value / 24, 0), 1))) } }.frame(height: 8)
-            Text(String(format: "−%.1f dB", max(value, 0))).font(.readout).foregroundStyle(Theme.text).frame(width: 72, alignment: .trailing)
+            Live(make: { m in LiveBarView(m, .trailing) { [read] in (CGFloat(read($0.meters) / 24), Ink.accent) } }).frame(height: 8)
+            LiveText(label: "Gain reduction") { [read] in (String(format: "−%.1f dB", max(read($0.meters), 0)), Ink.text) }.frame(width: 72)
         }
     }
 }
@@ -121,7 +123,7 @@ struct ConvolutionPanel: View {
             }
             if model.sound.convolution.fileName != nil {
                 ParameterSlider(label: "Dry / wet", value: $model.sound.convolution.mix, range: 0...1, reset: 1, step: 0.05, percent: true, format: Format.percent)
-                HStack { Toggle("Normalize level", isOn: $model.sound.convolution.normalize).toggleStyle(LitCheckbox()).font(.label); Spacer(); Text(String(format: "Audio thread load %.1f %%", model.meters.stats.load * 100)).font(.readout).foregroundStyle(Theme.secondary) }
+                HStack { Toggle("Normalize level", isOn: $model.sound.convolution.normalize).toggleStyle(LitCheckbox()).font(.label); Spacer(); LiveText(label: "Audio thread load", interval: 0.5) { (String(format: "Audio thread load %.1f %%", $0.meters.stats.load * 100), Ink.secondary) }.frame(width: 180) }
             }
         }
     }

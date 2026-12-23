@@ -22,7 +22,12 @@ final class SystemAudioEngine: @unchecked Sendable {
         var device: OutputDevice?
         var sampleRate = 48000.0
         var bufferFrames = 0
-        var latencyMs = 0.0
+        var latencyMs = 0.0                     // until the sound leaves the device, as far as the device reports its own part
+        var addedMs = 0.0                       // the part SONORA is responsible for
+        var route = CaptureRoute.mix            // the one in use; .mix when the wanted one is not possible here
+        var routeProblem: String?
+        var relief = 1                          // how much larger than tuned the buffer had to become
+        var builds = 0                          // counts successful starts
         var permissionSuspect = false
         var restarts = 0
         var ownTaps = 0
@@ -31,7 +36,14 @@ final class SystemAudioEngine: @unchecked Sendable {
         /// What the interface shows: a paused engine is simply ready.
         var shown: State { idle && state == .active ? .listening : state }
     }
-    struct Options: Equatable { var outputUID: String?; var bufferFrames = 512 }
+    struct Options: Equatable {
+        var outputUID: String?
+        var bufferFrames = 512
+        var route = CaptureRoute.mix
+        /// Results of the latency test by device UID. They replace the two values above on those devices.
+        var tuned: [String: LatencySetup] = [:]
+        func setup(for uid: String) -> LatencySetup { tuned[uid] ?? .init(route: route, frames: bufferFrames) }
+    }
 
     let kernel: OpaquePointer
     private let io: OpaquePointer
@@ -48,14 +60,21 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var appTaps: [ProcessTap] = []
     private var device: AggregateDevice?
     private var procID: AudioDeviceIOProcID?
-    private var permissionVerified = false
+    private var player: (device: AudioObject, proc: AudioDeviceIOProcID)?       // split route only
+    private var ownBuffer: (device: AudioObject, original: UInt32)?
+    /// Routes that have delivered sound. Any other one starts by listening, so it cannot silence the Mac.
+    private var verified: Set<String> = []
+    private var rejected: [String: String] = [:]
+    private var shownSpan: Float = 0
+    private var faults: [(at: Date, total: UInt32)] = []
     private var failures = 0
     private var generation = 0
     private var restartWork: DispatchWorkItem?
     private var watchdog: DispatchSourceTimer?
     private var lastCallbacks: UInt64 = 0
     private var stalledTicks = 0
-    private var listeningSince = Date()
+    private var playbackAsked = Date.distantPast
+    private var playbackHeardOf: Date?
     private var insertLatency = 0.0
     private var quietSince = Date()
     private var lastHeard: UInt64 = 0
@@ -98,7 +117,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     // MARK: Control (any thread)
 
     func start(_ options: Options, plan: TapPlan) {
-        queue.async { [self] in self.options = options; self.plan = plan; wanted = true; failures = 0; bringUp() }
+        queue.async { [self] in self.options = options; self.plan = plan; info.relief = 1; wanted = true; failures = 0; bringUp() }
     }
     func stop() { queue.async { [self] in wanted = false; restartWork?.cancel(); fadeOut(); teardown(); set(.off) } }
     /// Stop for app termination and emergency bypass: when this returns true, macOS plays natively again.
@@ -113,7 +132,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     /// Rebuilds the taps, for example after the user changed the capture permission.
     func retry() { queue.async { [self] in scheduleRestart("Checking access again", after: 0) } }
 
-    func update(options new: Options) { queue.async { [self] in guard new != options else { return }; options = new; if wanted { scheduleRestart("Applying audio settings", after: 0) } } }
+    func update(options new: Options) { queue.async { [self] in guard new != options else { return }; options = new; info.relief = 1; if wanted { scheduleRestart("Applying audio settings", after: 0) } } }
     func update(plan new: TapPlan) { queue.async { [self] in apply(new) } }
     func setInsertLatency(_ seconds: Double) { queue.async { [self] in insertLatency = seconds; publishLatency() } }
     /// Swaps the plugin insert and waits until the audio thread has let go of the old one.
@@ -157,52 +176,120 @@ final class SystemAudioEngine: @unchecked Sendable {
         guard let output = options.outputUID.flatMap(OutputDevice.find) ?? OutputDevice.systemDefault() else { throw SonoraError("No output device is available.") }
         guard let own = AudioProcess.object(for: getpid()) else { throw SonoraError("SONORA is not registered with Core Audio yet.") }
 
-        let mute: CATapMuteBehavior = permissionVerified ? .mutedWhenTapped : .unmuted
-        let global = try ProcessTap(.everythingExcept([own] + plan.globalExclusions), mute: mute, name: "SONORA")
-        let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)") }
-        let aggregate = try AggregateDevice(output: output, taps: [global] + perApp)
-        aggregate.setBufferFrames(options.bufferFrames)
-        let rate = aggregate.sampleRate
-        guard rate >= 8000 else { throw SonoraError("The output device reports no valid sample rate.") }
+        let hardware = AudioObject(id: output.id), route = usableRoute(output), frames = options.tuned[output.uid].map { min($0.frames * info.relief, 1024) } ?? options.bufferFrames, trusted = verified.contains(key(route, output))
+        let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix ? nil : output.uid
+        do {
+            let global = try ProcessTap(.everythingExcept([own] + plan.globalExclusions), mute: mute, name: "SONORA", deviceUID: tapped)
+            let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)", deviceUID: tapped) }
+            let aggregate = try AggregateDevice(output: route == .split ? nil : output, taps: [global] + perApp, driftCompensation: route == .mix)
+            setHardwareBuffer(hardware, route == .mix ? nil : frames)
+            aggregate.setBufferFrames(frames)
+            let rate = aggregate.sampleRate
+            guard rate >= 8000 else { throw SonoraError("The output device reports no valid sample rate.") }
+            if route == .split, abs(rate - output.sampleRate) > 1 { throw SonoraError("The capture runs at \(rate) Hz and the output device at \(output.sampleRate) Hz.") }
 
-        sn_kernel_set_gate(kernel, false)
-        sn_kernel_prepare(kernel, rate, 4096)
-        onPrepare?(rate)
-        sn_io_configure(io, aggregate.layout(sources: [0] + plan.apps.map(\.source), preferred: AudioObject(id: output.id).preferredStereo), rate)
+            sn_kernel_set_gate(kernel, false)
+            sn_kernel_prepare(kernel, rate, 4096)
+            onPrepare?(rate)
+            sn_io_configure(io, aggregate.layout(sources: [0] + plan.apps.map(\.source), preferred: hardware.preferredStereo, playing: route == .split ? hardware : nil), rate)
 
-        var proc: AudioDeviceIOProcID?
-        var status = AudioDeviceCreateIOProcID(aggregate.id, sn_io_proc, UnsafeMutableRawPointer(io), &proc)
-        guard status == noErr, let proc else { throw SonoraError("The audio callback could not be registered", status) }
-        aggregate.disableHardwareInputs(for: proc)
-        globalTap = global; appTaps = perApp; device = aggregate; procID = proc
-        status = AudioDeviceStart(aggregate.id, proc)
-        guard status == noErr else { throw SonoraError("The audio device could not be started", status) }
+            globalTap = global; appTaps = perApp; device = aggregate
+            if route != .split {
+                let proc = try register(aggregate.object, sn_io_proc)
+                procID = proc; aggregate.disableHardwareInputs(for: proc)
+            } else {
+                procID = try register(aggregate.object, sn_io_capture_proc)
+                let proc = try register(hardware, sn_io_play_proc), inputs = hardware.streamChannels(kAudioObjectPropertyScopeInput).count
+                hardware.disableInputs(inputs, of: inputs, for: proc)
+                player = (hardware, proc)
+            }
+            info.route = route
+            let status = startIO()
+            guard status == noErr else { throw SonoraError("The audio device could not be started", status) }
+            info.sampleRate = rate
+        } catch {
+            // Only a detour failed: the standard route is still there.
+            if route != .mix { reject(route, output, error.localizedDescription) }
+            throw error
+        }
 
         generation += 1
-        info.device = output; info.sampleRate = rate; info.bufferFrames = aggregate.bufferFrames; info.ownTaps = perApp.count; info.permissionSuspect = false
-        observe(output, aggregate)
+        info.device = output; info.bufferFrames = route == .split ? Int(hardware.get(kAudioDevicePropertyBufferFrameSize, default: UInt32(0)) ?? 0) : device?.bufferFrames ?? 0
+        info.ownTaps = appTaps.count; info.permissionSuspect = false; info.builds += 1
+        observe(output)
         publishLatency()
-        if permissionVerified { sn_kernel_set_gate(kernel, true); set(.active) } else { listen() }
-        Log.engine.info("running on \(output.name, privacy: .public) at \(rate) Hz, \(self.info.bufferFrames) frames, \(perApp.count) app taps")
+        if trusted { sn_kernel_set_gate(kernel, true); set(.active) } else { listen() }
+        Log.engine.info("running on \(output.name, privacy: .public) at \(self.info.sampleRate) Hz, \(self.info.bufferFrames) frames, route \(route.rawValue, privacy: .public), \(self.appTaps.count) app taps")
+    }
+
+    private func register(_ on: AudioObject, _ callback: AudioDeviceIOProc) throws -> AudioDeviceIOProcID {
+        var proc: AudioDeviceIOProcID?
+        let status = AudioDeviceCreateIOProcID(on.id, callback, UnsafeMutableRawPointer(io), &proc)
+        guard status == noErr, let proc else { throw SonoraError("The audio callback could not be registered", status) }
+        return proc
+    }
+    /// Playback first, so that captured sound always has somewhere to go.
+    private func startIO() -> OSStatus {
+        if let player { let status = AudioDeviceStart(player.device.id, player.proc); guard status == noErr else { return status } }
+        guard let device, let procID else { return kAudioHardwareNotRunningError }
+        return AudioDeviceStart(device.id, procID)
+    }
+    private func stopIO() {
+        if let device, let procID { AudioDeviceStop(device.id, procID) }
+        if let player { AudioDeviceStop(player.device.id, player.proc) }
+    }
+
+    // MARK: Routes
+
+    private func key(_ route: CaptureRoute, _ d: OutputDevice) -> String { route == .mix ? "mix" : route.rawValue + "|" + d.uid }
+    /// The short routes tap the output device itself, so other apps must be playing on that device, in its first two channels.
+    private func usableRoute(_ d: OutputDevice) -> CaptureRoute {
+        let o = AudioObject(id: d.id), route = options.setup(for: d.uid).route
+        guard route != .mix else { info.routeProblem = nil; return .mix }
+        let why: String? = if let r = rejected[key(route, d)] { r }
+            else if d.isAggregate { "The output is an aggregate device." }
+            else if d.uid != OutputDevice.systemDefault()?.uid { "The output is not the macOS default output." }
+            else if o.preferredStereo != (0, 1) || (o.streamChannels(kAudioObjectPropertyScopeOutput).first ?? 0) < 1 { "Left and right are not the device’s first two channels." }
+            else { nil }
+        info.routeProblem = why
+        return why == nil ? route : .mix
+    }
+    private func reject(_ route: CaptureRoute, _ d: OutputDevice, _ why: String) {
+        Log.engine.error("route \(route.rawValue, privacy: .public) is not usable on \(d.name, privacy: .public): \(why, privacy: .public)")
+        rejected[key(route, d)] = why
+    }
+    /// The buffer size of the output device itself, for SONORA only. nil gives back the original.
+    private func setHardwareBuffer(_ d: AudioObject, _ frames: Int?) {
+        if let own = ownBuffer, frames == nil || own.device != d { own.device.set(kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, own.original); ownBuffer = nil }
+        guard let frames else { return }
+        if ownBuffer == nil, let now = d.get(kAudioDevicePropertyBufferFrameSize, default: UInt32(0)) { ownBuffer = (d, now) }
+        d.setBufferFrames(frames)
     }
 
     /// Waits for the first real sample before taking over playback. See the safety model above.
     private func listen() {
         set(.listening)
-        listeningSince = Date()
+        playbackAsked = .distantPast; playbackHeardOf = nil
         let baseline = sn_kernel_non_silent_frames(kernel)
         poll(generation, baseline)
     }
     private func poll(_ gen: Int, _ baseline: UInt64) {
         guard gen == generation, procID != nil, info.state == .listening else { return }
         if sn_kernel_non_silent_frames(kernel) > baseline { takeOver(); return }
-        if !info.permissionSuspect, Date().timeIntervalSince(listeningSince) > 4, AudioProcess.all().contains(where: { $0.isPlaying && $0.pid != getpid() }) {
-            info.permissionSuspect = true; publish()
+        // Asking every process takes a while, so once a second is enough.
+        if Date().timeIntervalSince(playbackAsked) >= 1 {
+            playbackAsked = Date()
+            if !Self.anotherAppIsPlaying() { playbackHeardOf = nil } else if playbackHeardOf == nil { playbackHeardOf = Date() }
+            if let since = playbackHeardOf, Date().timeIntervalSince(since) > 3 {
+                if info.route != .mix, let d = info.device, options.tuned[d.uid] == nil { reject(info.route, d, "No sound arrived this way."); bringUp(); return }
+                if !info.permissionSuspect { info.permissionSuspect = true; publish() }
+            }
         }
         queue.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.poll(gen, baseline) }
     }
     private func takeOver() {
-        permissionVerified = true
+        if let d = info.device { verified.insert(key(info.route, d)) }
+        verified.insert("mix")                  // the permission is there, which is all the standard route needs
         info.permissionSuspect = false
         let taps = [globalTap].compactMap { $0 } + appTaps
         if taps.allSatisfy({ $0.update(mute: .mutedWhenTapped) }) {
@@ -235,9 +322,12 @@ final class SystemAudioEngine: @unchecked Sendable {
         generation += 1
         watchdog?.cancel(); watchdog = nil
         deviceEvents.removeAll(); playbackEvents.removeAll(); info.idle = false
-        if let device, let procID { AudioDeviceStop(device.id, procID); AudioDeviceDestroyIOProcID(device.id, procID) }
-        procID = nil
+        stopIO()
+        if let device, let procID { AudioDeviceDestroyIOProcID(device.id, procID) }
+        if let player { AudioDeviceDestroyIOProcID(player.device.id, player.proc) }
+        procID = nil; player = nil
         device = nil                            // aggregate first, then the taps it references
+        if let own = ownBuffer { setHardwareBuffer(own.device, nil) }
         appTaps = []; globalTap = nil
         sn_kernel_collect(kernel)
     }
@@ -257,7 +347,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func observe(_ output: OutputDevice, _ aggregate: AggregateDevice) {
+    private func observe(_ output: OutputDevice) {
         let real = AudioObject(id: output.id)
         deviceEvents.add(real, kAudioDevicePropertyDeviceIsAlive) { [weak self] in
             guard let self, (real.get(kAudioDevicePropertyDeviceIsAlive, default: UInt32(0)) ?? 0) == 0 else { return }
@@ -271,13 +361,15 @@ final class SystemAudioEngine: @unchecked Sendable {
             guard let self, let d = OutputDevice(output.id) else { return }
             self.info.device = d; self.publish()    // same device, different jack: only the profile changes
         }
-        deviceEvents.add(aggregate.object, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput) { [weak self] in
+        guard let device, player == nil else { return }
+        deviceEvents.add(device.object, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput) { [weak self] in
             guard let self, let d = self.device, d.object.streamChannels(kAudioObjectPropertyScopeOutput).isEmpty else { return }
             self.scheduleRestart("The output changed", after: 0.3)
         }
     }
 
     private func defaultOutputChanged() {
+        if wanted, options.outputUID != nil, let d = info.device, options.setup(for: d.uid).route != .mix, usableRoute(d) != info.route { scheduleRestart("The macOS output changed", after: 0.15); return }
         guard wanted, options.outputUID == nil || OutputDevice.find(uid: options.outputUID!) == nil else { return }
         guard let now = OutputDevice.systemDefault(), now.uid != info.device?.uid || !info.state.isRunning else { return }
         scheduleRestart("Switching to \(now.name)", after: 0.15)
@@ -292,7 +384,7 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     /// If callbacks stop arriving while the taps mute the originals, the user would hear nothing: rebuild.
     private func startWatchdog() {
-        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date()
+        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date(); faults = []
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 0.5)
         t.setEventHandler { [weak self] in
@@ -304,9 +396,23 @@ final class SystemAudioEngine: @unchecked Sendable {
             let now = sn_io_callback_count(self.io)
             self.stalledTicks = now == self.lastCallbacks ? self.stalledTicks + 1 : 0
             self.lastCallbacks = now
+            if abs(sn_io_span(self.io) - self.shownSpan) > Float(self.info.sampleRate / 1000) { self.publishLatency() }
+            self.easeIfUnstable()
+            // Captured on its own, sound arrives only while an app plays.
+            if self.stalledTicks >= 3, self.info.route == .split, !Self.anotherAppIsPlaying() { self.stalledTicks = 0 }
             if self.stalledTicks >= 3 { self.stalledTicks = 0; self.scheduleRestart("Audio stopped flowing", after: 0) }
         }
         t.resume(); watchdog = t
+    }
+
+    /// A buffer that ran well during the latency test can still be too small later, for example under heavy load.
+    private func easeIfUnstable() {
+        let now = Date(), total = sn_io_faults(io)
+        faults.append((now, total)); faults.removeAll { now.timeIntervalSince($0.at) > 10 }
+        guard let d = info.device, options.tuned[d.uid] != nil, info.bufferFrames < 1024, let first = faults.first, total &- first.total >= 6 else { return }
+        faults = []; info.relief *= 2
+        Log.engine.error("\(total &- first.total) dropouts within 10 s at \(self.info.bufferFrames) frames; using a larger buffer")
+        scheduleRestart("Using a larger buffer", after: 0, quiet: true)
     }
 
     // MARK: Pausing while nothing plays
@@ -317,8 +423,8 @@ final class SystemAudioEngine: @unchecked Sendable {
         let heard = sn_kernel_non_silent_frames(kernel)
         if heard != lastHeard { lastHeard = heard; quietSince = Date(); return }
         guard Date().timeIntervalSince(quietSince) > idleAfter else { return }
-        guard !Self.anotherAppIsPlaying(), let device, let procID else { quietSince = Date(); return }
-        AudioDeviceStop(device.id, procID)          // the taps stay; without I/O they mute nothing
+        guard !Self.anotherAppIsPlaying() else { quietSince = Date(); return }
+        stopIO()                                    // the taps stay; without I/O they mute nothing
         info.idle = true; publish()
         watchForPlayback()
     }
@@ -334,26 +440,43 @@ final class SystemAudioEngine: @unchecked Sendable {
         }
     }
     private func resumeIfPlaying() {
-        guard info.idle, Self.anotherAppIsPlaying(), let device, let procID else { return }
+        guard info.idle, procID != nil, Self.anotherAppIsPlaying() else { return }
         playbackEvents.removeAll()
-        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date(); listeningSince = Date()
+        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date()
         sn_io_clock_restarts(io)
-        let began = Date(), status = AudioDeviceStart(device.id, procID)
+        let began = Date(), status = startIO()
         guard status == noErr else { scheduleRestart("Resuming", after: 0); return }
         info.idle = false; publish()
         Log.engine.info("resumed; starting the device took \(Int(Date().timeIntervalSince(began) * 1000)) ms")
     }
 
     /// Test hook: simulates a dead I/O thread. The watchdog must notice and rebuild.
-    func simulateStall() { queue.async { [self] in if let device, let procID { AudioDeviceStop(device.id, procID) } } }
+    func simulateStall() { queue.async { [self] in stopIO() } }
 
     // MARK: Status
 
+    /// The delay macOS schedules between capture and playback is known exactly once audio runs. Until then it is
+    /// estimated from the buffer sizes and safety margins.
     private func publishLatency() {
         guard let d = info.device, let device, info.sampleRate > 0 else { return }
-        let frames = Double(device.roundTripFrames + Int(sn_kernel_latency_frames(kernel)) + d.latencyFrames)
-        info.latencyMs = (frames / info.sampleRate + insertLatency) * 1000
+        shownSpan = sn_io_span(io)
+        let estimate = player.map { 2 * info.bufferFrames + device.object.safetyFrames(kAudioObjectPropertyScopeInput) + $0.device.safetyFrames(kAudioObjectPropertyScopeOutput) } ?? device.roundTripFrames
+        let frames = (shownSpan > 0 ? Double(shownSpan) : Double(estimate)) + Double(sn_kernel_latency_frames(kernel))
+        info.addedMs = (frames / info.sampleRate + insertLatency) * 1000
+        info.latencyMs = info.addedMs + Double(d.latencyFrames) / info.sampleRate * 1000
         publish()
+    }
+    /// What macOS reports about the devices in use, in frames. For the latency report.
+    func describeHardware(_ done: @escaping @Sendable (String) -> Void) {
+        queue.async { [self] in
+            func line(_ name: String, _ o: AudioObject) -> String {
+                func v(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> Int { Int(o.get(s, scope, default: UInt32(0)) ?? 0) }
+                func streams(_ scope: AudioObjectPropertyScope) -> String { o.getArray(kAudioDevicePropertyStreams, scope, of: AudioObjectID(0)).map { "\(AudioObject(id: $0).get(kAudioStreamPropertyLatency, default: UInt32(0)) ?? 0)" }.joined(separator: "+") }
+                let i = kAudioObjectPropertyScopeInput, x = kAudioObjectPropertyScopeOutput, range = o.get(kAudioDevicePropertyBufferFrameSizeRange, default: AudioValueRange()) ?? .init()
+                return "\(name): buffer \(v(kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal)) (\(Int(range.mMinimum))-\(Int(range.mMaximum))), safety in \(v(kAudioDevicePropertySafetyOffset, i)) out \(v(kAudioDevicePropertySafetyOffset, x)), device latency in \(v(kAudioDevicePropertyLatency, i)) out \(v(kAudioDevicePropertyLatency, x)), stream latency in [\(streams(i))] out [\(streams(x))]"
+            }
+            done([device.map { line("engine", $0.object) }, info.device.map { line("output", AudioObject(id: $0.id)) }].compactMap { $0 }.joined(separator: "; "))
+        }
     }
     private func set(_ s: State) { guard info.state != s else { return }; info.state = s; if !s.isRunning { info.permissionSuspect = false }; publish() }
     private func publish() { onChange?(info) }

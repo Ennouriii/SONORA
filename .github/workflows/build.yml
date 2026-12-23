@@ -55,7 +55,7 @@ jobs:
           scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
 
       - name: System audio tests
-        timeout-minutes: 8
+        timeout-minutes: 11
         if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
         run: |
           set -o pipefail

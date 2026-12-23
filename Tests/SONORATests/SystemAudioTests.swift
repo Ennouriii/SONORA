@@ -152,10 +152,34 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertGreaterThan(abs(r[0][at]), 0.2, "click found"); XCTAssertGreaterThan(abs(r[1][out]), 0.2, "click came through")
             // The listener works in blocks of 512 frames and SONORA in blocks of `frames`; it cannot tell time more finely.
             let heard = Double(out - at) / ears.rate * 1000, scheduled = (Double(engine.stats().spanFrames) + Double(sn_kernel_latency_frames(engine.kernel))) / info.sampleRate * 1000
-            print("MEASURED added delay: \(frames)-frame buffer (\(info.bufferFrames) used): macOS schedules \(String(format: "%.1f", scheduled)) ms, a click was heard \(String(format: "%.1f", heard)) ms later, the app shows \(String(format: "%.1f", info.latencyMs)) ms")
-            XCTAssertEqual(info.bufferFrames, frames); XCTAssertEqual(info.latencyMs, scheduled, accuracy: 2, "the displayed latency is the real one"); XCTAssertEqual(heard, scheduled, accuracy: 1000 * Double(frames + 512) / info.sampleRate + 3); engine.stopNow()
+            print("MEASURED added delay: \(frames)-frame buffer (\(info.bufferFrames) used): macOS schedules \(String(format: "%.1f", scheduled)) ms, a click was heard \(String(format: "%.1f", heard)) ms later, the app shows \(String(format: "%.1f", info.addedMs)) ms")
+            XCTAssertEqual(info.bufferFrames, frames); XCTAssertEqual(info.addedMs, scheduled, accuracy: 2, "the displayed latency is the real one"); XCTAssertEqual(heard, scheduled, accuracy: 1000 * Double(frames + 512) / info.sampleRate + 3); engine.stopNow()
         }
     }
+    /// The two short routes: same result as the standard one, original muted, recovery, nothing left behind.
+    func testF_ShortRoutes() throws {
+        let a = try play(tone(1000, seconds: 120))
+        for route in [CaptureRoute.stream, .split] {
+            apply(eq(12)); startActive(.init(bufferFrames: 256, route: route)); let info = engine.currentInfo()
+            print("MEASURED route \(route.rawValue): in use \(info.route.rawValue), \(info.bufferFrames) frames, adds \(String(format: "%.1f", info.addedMs)) ms\(info.routeProblem.map { "; not possible: " + $0 } ?? "")")
+            XCTAssertEqual(info.route, route); let ears = try listen([a, own()]); func gain() -> Double { let l = ears.levels(1000); return l[1] - l[0] }
+            expect(12, "+12 dB through \(route)", gain); XCTAssertEqual(engineTaps().map(\.muteBehavior), [.mutedWhenTapped])
+            engine.simulateStall(); wait("recovery") { engine.currentInfo().builds > info.builds && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 0.5); expect(12, "after recovery", gain)
+            engine.update(plan: TapPlan(apps: [.init(key: "test", source: 1, processes: [a])])); Thread.sleep(forTimeInterval: 0.6); apply(eq(12), sources: [.init(index: 1, settings: { var s = AppMixSettings(name: "test"); s.gain = -6; return s }(), preset: nil)]); expect(6, "own volume through \(route)", gain)
+            ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
+        }
+    }
+    /// The test that users run themselves, shortened. Its result here says nothing about a real Mac's sound hardware.
+    func testG_LatencyTest() throws {
+        let done = expectation(description: "finished"), box = Outcome()
+        LatencyTest(engine: engine, outputUID: nil, setups: [.init(route: .mix, frames: 512), .init(route: .mix, frames: 128), .init(route: .stream, frames: 128), .init(route: .split, frames: 256), .init(route: .split, frames: 64)], shortRun: 2, longRun: 5).run { e in
+            switch e { case .progress: break; case .finished(let r): box.report = r; done.fulfill(); case .failed(let why): box.problem = why; done.fulfill() }
+        }
+        wait(for: [done], timeout: 120); XCTAssertNil(box.problem); let r = try XCTUnwrap(box.report); for l in r.text.split(separator: "\n") { print("MEASURED report | \(l)") }
+        let standard = try XCTUnwrap(r.results.first); XCTAssertNil(standard.problem); XCTAssertEqual(standard.heardMs, standard.scheduledMs, accuracy: 1000 * 1024 / 48000 + 3, "heard and planned delay agree")
+    }
+    private final class Outcome: @unchecked Sendable { var report: LatencyTest.Report?; var problem: String? }
+
     func testB_AudioUnitHosting() throws {
         let a = try play(tone(1000)); apply(); startActive(); let ears = try listen([a, own()]); func gain() -> Double { let l = ears.levels(1000); return l[1] - l[0] }
         let d = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_LowPassFilter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0), ready = expectation(description: "load"); var unit: AVAudioUnit?

@@ -4,21 +4,13 @@ import SwiftUI
 
 struct HeadphonesView: View {
     @Environment(AppModel.self) private var model
-    @State private var search = ""
     var body: some View {
         @Bindable var model = model
         Page(title: "Headphone Calibration", actions: {
-            Button("Import AutoEQ Profile…") { let u = model.open([.plainText], multiple: true); if !u.isEmpty { model.importHeadphoneProfiles(u) } }.buttonStyle(QuietButton())
+            Button("Import AutoEQ Profile…") { model.chooseHeadphoneFiles() }.buttonStyle(QuietButton())
         }) {
             HStack(alignment: .top, spacing: 14) {
-                Panel("Models") {
-                    TextField("Search", text: $search).textFieldStyle(.roundedBorder).controlSize(.small)
-                    ScrollView { LazyVStack(alignment: .leading, spacing: 1) {
-                        if !mine.isEmpty { header("Imported"); ForEach(mine) { row($0, custom: true) } }
-                        header("Included")
-                        ForEach(included) { row($0, custom: false) }
-                        if mine.isEmpty && included.isEmpty { Text("No model matches “\(search)”. You can import its AutoEQ ParametricEQ.txt file.").font(.label).foregroundStyle(Theme.secondary).padding(6) }
-                    } }.frame(height: 380)
+                Panel("Models") { HeadphoneList().frame(height: 408)
                 }.frame(width: 290)
                 VStack(spacing: 14) {
                     selectedPanel
@@ -42,13 +34,36 @@ struct HeadphonesView: View {
             } else { EmptyNote(title: "Choose your headphones", text: "Correction flattens the measured response of your model. It runs after the equalizer, so your EQ settings stay as they are.") }
         }
     }
-    private var mine: [HeadphoneProfile] { filter(model.headphones) }
-    private var included: [HeadphoneProfile] { filter(HeadphoneDatabase.bundled.profiles) }
-    private func filter(_ p: [HeadphoneProfile]) -> [HeadphoneProfile] { search.isEmpty ? p : p.filter { $0.name.localizedCaseInsensitiveContains(search) } }
+}
+
+/// Every known model, with a search field. Choosing one turns the correction on.
+struct HeadphoneList: View {
+    @Environment(AppModel.self) private var model
+    var chosen: () -> Void = {}
+    @State private var search = ""
+    var body: some View {
+        let mine = filter(model.headphones), included = filter(HeadphoneDatabase.bundled.profiles)
+        VStack(spacing: 10) {
+            TextField("Search", text: $search).textFieldStyle(.roundedBorder).controlSize(.small)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    if !mine.isEmpty { header("Imported"); ForEach(mine) { row($0, custom: true) } }
+                    if !included.isEmpty { header("Included"); ForEach(included) { row($0, custom: false) } }
+                    if mine.isEmpty && included.isEmpty { Text("No model matches “\(search)”. You can import its AutoEQ ParametricEQ.txt file.").font(.label).foregroundStyle(Theme.secondary).padding(6) }
+                }
+            }
+        }
+    }
+    private func filter(_ p: [HeadphoneProfile]) -> [HeadphoneProfile] { Self.matches(p, search) }
+    /// Every word has to appear somewhere in the name, in any order.
+    static func matches(_ p: [HeadphoneProfile], _ search: String) -> [HeadphoneProfile] {
+        let words = search.split(separator: " ")
+        return words.isEmpty ? p : p.filter { h in words.allSatisfy { h.name.localizedCaseInsensitiveContains($0) } }
+    }
     private func header(_ t: String) -> some View { Text(t).font(.caption11).foregroundStyle(Theme.tertiary).padding(.top, 6).padding(.leading, 6) }
     private func row(_ p: HeadphoneProfile, custom: Bool) -> some View {
         let on = model.sound.headphone.profileID == p.id
-        return Button { model.sound.headphone = .init(enabled: true, profileID: p.id) } label: { Text(p.name).font(.label).foregroundStyle(on ? Theme.accent : Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.vertical, 4).background(on ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle()) }
+        return Button { model.sound.headphone = .init(enabled: true, profileID: p.id); chosen() } label: { Text(p.name).font(.label).foregroundStyle(on ? Theme.accent : Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.vertical, 4).background(on ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle()) }
             .buttonStyle(.plain).contextMenu { if custom { Button("Delete") { if on { model.sound.headphone = .init() }; model.headphones.removeAll { $0.id == p.id } } } }
     }
 }

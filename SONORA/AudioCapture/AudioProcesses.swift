@@ -38,13 +38,21 @@ enum AudioAppResolver {
     /// Safari plays audio from a WebKit helper that belongs to the system, not to Safari's bundle.
     private static let knownHelpers: [String: (String, String)] = ["com.apple.WebKit.GPU": ("com.apple.Safari", "Safari & web views"), "com.apple.WebKit.WebContent": ("com.apple.Safari", "Safari & web views")]
 
+    /// Finding the application of a process reads its Info.plist from disk, so that happens once per process.
+    private struct Key: Hashable { let object: AudioObjectID, pid: pid_t, bundleID: String }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [Key: AudioApp] = [:]
+
     static func group(_ processes: [AudioProcess], ownPID: pid_t = getpid()) -> [AudioApp] {
-        var apps: [String: AudioApp] = [:]
+        lock.lock(); let before = known; lock.unlock()
+        var apps: [String: AudioApp] = [:], now: [Key: AudioApp] = [:]
         for p in processes where p.pid != ownPID {
-            let r = resolve(p)
+            let key = Key(object: p.object, pid: p.pid, bundleID: p.bundleID), r = before[key] ?? resolve(p)
+            if r.path != nil { now[key] = r }               // the rest is cheap to look up, and may still be starting
             if var existing = apps[r.id] { existing.processes.append(p.object); existing.isPlaying = existing.isPlaying || p.isPlaying; apps[r.id] = existing }
             else { var r = r; r.processes = [p.object]; r.isPlaying = p.isPlaying; apps[r.id] = r }
         }
+        lock.lock(); known = now; lock.unlock()             // processes that ended are forgotten
         return apps.values.map { var a = $0; a.processes.sort(); return a }.sorted { ($0.isBackground ? 1 : 0, $0.name.lowercased()) < ($1.isBackground ? 1 : 0, $1.name.lowercased()) }
     }
 

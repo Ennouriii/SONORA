@@ -15,11 +15,15 @@ final class ProcessTap {
     private(set) var mute: CATapMuteBehavior
     private var description: CATapDescription
 
-    init(_ target: Target, mute: CATapMuteBehavior, name: String) throws {
+    /// With `deviceUID` the tap reads that device's first output stream as it is, on the device's own clock.
+    /// Without, macOS makes a stereo mix of everything the processes play, on any device.
+    init(_ target: Target, mute: CATapMuteBehavior, name: String, deviceUID: String? = nil) throws {
         let d: CATapDescription
-        switch target {
-        case .everythingExcept(let p): d = CATapDescription(stereoGlobalTapButExcludeProcesses: p)
-        case .only(let p): d = CATapDescription(stereoMixdownOfProcesses: p)
+        switch (target, deviceUID) {
+        case (.everythingExcept(let p), nil): d = CATapDescription(stereoGlobalTapButExcludeProcesses: p)
+        case (.only(let p), nil): d = CATapDescription(stereoMixdownOfProcesses: p)
+        case (.everythingExcept(let p), let uid?): d = CATapDescription(excludingProcesses: p, deviceUID: uid, stream: 0)
+        case (.only(let p), let uid?): d = CATapDescription(processes: p, deviceUID: uid, stream: 0)
         }
         d.uuid = UUID(); d.name = name; d.isPrivate = true; d.muteBehavior = mute
         var tap = AudioObjectID(kAudioObjectUnknown)

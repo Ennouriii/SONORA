@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @discardableResult func showMainWindow() -> NSWindow {
-        let w = main ?? makeWindow("SONORA", CompactView.size, minimum: .init(width: CompactView.size.width, height: 660), autosave: "Main")
+        let w = main ?? makeWindow("SONORA", CompactView.size, minimum: CompactView.minimum, autosave: "Main")
         main = w
         present(w) { AnyView(CompactView(openStudio: { [weak self] s in self?.showStudio(s) }).environment(model)) }
         return w
@@ -86,11 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let w = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = title; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false
         w.delegate = self; w.contentMinSize = minimum; w.center(); w.setFrameAutosaveName(autosave)
+        // A frame remembered from an earlier version can be smaller than the content is now.
+        let now = w.contentRect(forFrameRect: w.frame).size
+        if now.width < minimum.width || now.height < minimum.height { let top = w.frame.maxY; w.setContentSize(.init(width: max(now.width, minimum.width), height: max(now.height, minimum.height))); w.setFrameTopLeftPoint(.init(x: w.frame.minX, y: top)) }
         return w
     }
-    /// Content exists only while the window is open, so meters and FFT stop with it.
+    /// Content exists only while the window is open. The window's own minimum size applies, so SwiftUI need not keep
+    /// measuring the content to find one.
     private func present(_ w: NSWindow, _ content: () -> AnyView) {
-        if !(w.contentView is NSHostingView<AnyView>) { let h = NSHostingView(rootView: content()); h.sizingOptions = [.minSize]; w.contentView = h }
+        if !(w.contentView is NSHostingView<AnyView>) { let h = NSHostingView(rootView: content()); h.sizingOptions = []; w.contentView = h }
         w.makeKeyAndOrderFront(nil); NSApp.activate()
         DispatchQueue.main.async { w.makeFirstResponder(nil) }      // otherwise the first number field starts in edit mode
     }

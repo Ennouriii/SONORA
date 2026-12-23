@@ -12,7 +12,7 @@ struct MenuBarView: View {
                 Spacer(); Toggle("SONORA", isOn: $model.isOn).toggleStyle(LitSwitch())
             }
             if model.engineInfo.permissionSuspect { Text("macOS is not passing audio to SONORA. Open the main window to fix this.").font(.caption11).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true) }
-            VStack(spacing: 4) { LevelMeter(channel: model.meters.output[0], label: "L"); LevelMeter(channel: model.meters.output[1], label: "R") }
+            VStack(spacing: 4) { LevelMeter(.output, 0); LevelMeter(.output, 1) }
             HStack(spacing: 8) {
                 Button { model.master.muted.toggle() } label: { Image(systemName: model.master.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 16, height: 14) }.buttonStyle(QuietButton(prominent: model.master.muted)).accessibilityLabel(model.master.muted ? "Unmute" : "Mute")
                 HorizontalSlider(value: Binding(get: { VolumeKnob.position(gain: model.master.gain) }, set: { model.setOutputGain(VolumeKnob.gain(position: $0)) }), range: 0...1, reset: VolumeKnob.unity, label: "Volume", format: { Format.gainOrOff(VolumeKnob.gain(position: $0), floor: MasterSettings.floor) })
@@ -30,6 +30,6 @@ struct MenuBarView: View {
                 Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.buttonStyle(QuietButton()).help("Quit SONORA").accessibilityLabel("Quit SONORA")
             }
         }
-        .padding(14).frame(width: 330).background(Theme.background).foregroundStyle(Theme.text).live()
+        .padding(14).frame(width: 330).background(Theme.background).foregroundStyle(Theme.text)
     }
 }

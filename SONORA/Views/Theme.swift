@@ -2,6 +2,24 @@
 import SwiftUI
 
 enum Theme {
+    static let background = Color(nsColor: Ink.background)
+    static let sidebar = Color(nsColor: Ink.sidebar)
+    static let panel = Color(nsColor: Ink.panel)
+    static let well = Color(nsColor: Ink.well)
+    static let raised = Color(nsColor: Ink.raised)
+    static let stroke = Color(nsColor: Ink.stroke)
+    static let text = Color(nsColor: Ink.text)
+    static let secondary = Color(nsColor: Ink.secondary)
+    static let tertiary = Color(nsColor: Ink.tertiary)
+    static let accent = Color(nsColor: Ink.accent)
+    static let onAccent = Color(nsColor: Ink.onAccent)
+    static let right = Color(nsColor: Ink.right)     // right channel and "before" traces
+    static let ok = Color(nsColor: Ink.ok)
+    static let danger = Color(nsColor: Ink.danger)
+}
+
+/// The same palette for AppKit and Core Animation. Resolve it in the appearance of the view that uses it.
+enum Ink {
     static let background = dynamic(0x16171A, 0xEDECE8)
     static let sidebar = dynamic(0x1B1C20, 0xE3E1DB)
     static let panel = dynamic(0x202226, 0xF8F7F4)
@@ -13,13 +31,13 @@ enum Theme {
     static let tertiary = dynamic(0x74777E, 0x83868B)
     static let accent = dynamic(0xF2A541, 0xB9690A)
     static let onAccent = dynamic(0x1A1408, 0xFFFFFF)
-    static let right = dynamic(0x62B6C7, 0x1F7F93)     // right channel and "before" traces
+    static let right = dynamic(0x62B6C7, 0x1F7F93)
     static let ok = dynamic(0x7CC47F, 0x35813A)
     static let danger = dynamic(0xEE6352, 0xC03524)
 
-    static func dynamic(_ dark: UInt32, _ light: UInt32) -> Color {
+    static func dynamic(_ dark: UInt32, _ light: UInt32) -> NSColor {
         func c(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) })
+        return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light) }
     }
 }
 

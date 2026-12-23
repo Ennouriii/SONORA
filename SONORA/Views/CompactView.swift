@@ -4,7 +4,7 @@ import SwiftUI
 struct CompactView: View {
     @Environment(AppModel.self) private var model
     let openStudio: (AppSection) -> Void
-    static let size = CGSize(width: 520, height: 716)
+    static let size = CGSize(width: 520, height: 756), minimum = CGSize(width: 520, height: 704)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,16 +15,17 @@ struct CompactView: View {
             VStack(spacing: 10) {
                 equalizerHeader
                 PresetBar()
+                HeadphoneBar(openStudio: openStudio)
                 preamp
-                ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(height: 118).clipShape(RoundedRectangle(cornerRadius: 5))
-                FaderBank()
+                // In a low window the graph gives up height first, then the faders reach their minimum.
+                ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(minHeight: 78, maxHeight: 118).clipShape(RoundedRectangle(cornerRadius: 5))
+                FaderBank().layoutPriority(-1)
             }.padding(.horizontal, 14).padding(.vertical, 11).frame(maxHeight: .infinity)
             rule
             OutputBar()
         }
         .background(Theme.background).foregroundStyle(Theme.text).tint(Theme.accent)
-        .frame(minWidth: Self.size.width, minHeight: Self.size.height - 60).ignoresSafeArea(edges: .top)
-        .live(spectrum: true)
+        .frame(minWidth: Self.minimum.width, minHeight: Self.minimum.height).ignoresSafeArea(edges: .top)
         .alert(model.message?.title ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } }), presenting: model.message) { _ in Button("OK") {} } message: { Text($0.body) }
     }
 
@@ -132,6 +133,32 @@ private struct PresetBar: View {
     }
 }
 
+/// Headphone correction: on or off, which model, and importing one that is not in the list.
+private struct HeadphoneBar: View {
+    @Environment(AppModel.self) private var model
+    let openStudio: (AppSection) -> Void
+    @State private var choosing = false
+    var body: some View {
+        let chosen = model.selectedHeadphone, on = model.sound.headphone.enabled && chosen != nil
+        HStack(spacing: 8) {
+            Toggle("Headphone correction", isOn: Binding(get: { on }, set: { if chosen == nil { choosing = true } else { model.sound.headphone.enabled = $0 } }))
+                .toggleStyle(LitSwitch()).controlSize(.small).help(on ? "Turn headphone correction off" : "Turn headphone correction on")
+            Button { choosing.toggle() } label: {
+                Label(chosen?.name ?? "Choose your headphones", systemImage: "headphones").font(.system(size: 13)).foregroundStyle(on ? Theme.accent : Theme.secondary)
+            }
+            .buttonStyle(WellButton()).help("Corrects the sound of your headphones. Runs after the equalizer, so your EQ stays as it is.")
+            .accessibilityLabel("Headphone model: \(chosen?.name ?? "none")")
+            .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HeadphoneList { choosing = false }.frame(height: 320)
+                    Button("Show Curve and Filters…") { choosing = false; openStudio(.headphones) }.buttonStyle(QuietButton())
+                }.padding(12).frame(width: 300).background(Theme.panel).foregroundStyle(Theme.text).tint(Theme.accent)
+            }
+            Button { model.chooseHeadphoneFiles() } label: { Image(systemName: "square.and.arrow.down").frame(width: 12, height: 14) }.buttonStyle(QuietButton()).help("Import an AutoEQ ParametricEQ.txt file").accessibilityLabel("Import AutoEQ profile")
+        }
+    }
+}
+
 struct WellButton: ButtonStyle {
     func makeBody(configuration c: ButtonStyleConfiguration) -> some View {
         HStack { Spacer(minLength: 0); c.label.foregroundStyle(Theme.accent).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.accent) }
@@ -177,7 +204,7 @@ private struct OutputBar: View {
         let i = model.engineInfo, pinned = model.devices.first { $0.uid == model.settings.outputUID }
         VStack(spacing: 7) {
             HStack(spacing: 12) {
-                VStack(spacing: 3) { LevelMeter(channel: model.meters.output[0], label: "L"); LevelMeter(channel: model.meters.output[1], label: "R") }.frame(maxWidth: .infinity)
+                VStack(spacing: 3) { LevelMeter(.output, 0); LevelMeter(.output, 1) }.frame(maxWidth: .infinity)
                 Menu {
                     Button("Follow macOS Output") { model.settings.outputUID = nil }
                     Divider()
