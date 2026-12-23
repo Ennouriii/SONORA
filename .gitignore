@@ -6,3 +6,4 @@ xcuserdata/
 *.dmg
 *.xcresult
 !release/*.dmg
+!test-builds/*.dmg

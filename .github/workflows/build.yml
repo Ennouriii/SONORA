@@ -6,6 +6,10 @@ on:
     branches:
       - main
       - 'arena/**'
+    paths-ignore:       # nothing to compile, and Mac minutes are expensive
+      - '**/*.md'
+      - 'release/**'
+      - 'test-builds/**'
 
 concurrency:
   group: build-${{ github.ref }}

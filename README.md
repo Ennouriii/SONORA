@@ -16,7 +16,7 @@ If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applicati
 
 ## Use
 
-The main window holds volume, balance, presets, the ten faders and the output device. **Studio** opens the rest: mixer, effects, spatial audio, headphone correction, analyzer, device profiles, plugins and automation. Closing the windows leaves SONORA running in the menu bar.
+The main window holds volume, balance, presets, headphone correction, the ten faders and the output device. **Studio** opens the rest: mixer, effects, spatial audio, headphone correction, analyzer, device profiles, plugins and automation. Closing the windows leaves SONORA running in the menu bar.
 
 | | |
 |---|---|
@@ -26,6 +26,7 @@ The main window holds volume, balance, presets, the ten faders and the output de
 | ⌘B | Compare with the original sound |
 | ⇧⌘P | Turn SONORA on or off |
 | ⇧⌘Esc | Emergency Bypass: disconnects at once, macOS plays directly |
+| Studio → Settings → Measure Latency… | Finds the fastest route that runs cleanly on your output device |
 
 Shortcuts that work in every app can be assigned in Studio → Settings.
 

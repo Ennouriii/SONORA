@@ -10,9 +10,9 @@
 
 **One app should not be processed.** Studio → Application Mixer → set it to *Excluded*. Useful for music software, calls or anything that needs the shortest delay.
 
-**Sound lags behind video.** Choose a smaller buffer in Studio → Settings, or exclude the video app. Bluetooth adds its own delay.
+**Sound lags behind video.** Studio → Settings → Audio → *Measure Latency…* finds the fastest setup for your output. You can also choose a smaller buffer there, or exclude the video app. Bluetooth adds its own delay.
 
-**Crackling.** Choose a larger buffer in Studio → Settings, or switch on *Low CPU*. Check *Audio thread load* on the Dashboard. Plugins are the usual cause: bypass them one at a time.
+**Crackling.** After using a measured setup, press *Use Standard* in Studio → Settings → Audio. Otherwise choose a larger buffer there, or switch on *Low CPU*. Check *Audio thread load* on the Dashboard. Plugins are the usual cause: bypass them one at a time.
 
 **Distortion.** Lower *Global*, or press *Auto* next to it, which makes room for the boosted bands. Keep the limiter on.
 

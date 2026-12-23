@@ -174,7 +174,8 @@ final class AppModel {
 
     /// Sends the complete parameter set to the audio thread.
     private func push() {
-        if isMeasuring { var plain = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); sn_kernel_set_params(engine.kernel, &plain); return }
+        // Neutral, but not bypassed: the limiter looks 1.5 ms ahead, and the measurement has to include that.
+        if isMeasuring { var plain = KernelParameters.build(sound: .init(), master: .init(), bypass: false, headphone: nil); sn_kernel_set_params(engine.kernel, &plain); return }
         let current = previewing.map { p in var s = sound; s.apply(p); return s } ?? sound
         let byID = Dictionary(presets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let sources = planner.slots.map { key, slot in let s = appSettings[key] ?? AppMixSettings(name: key); return KernelParameters.Source(index: slot, settings: s, preset: s.presetID.flatMap { byID[$0] }) }

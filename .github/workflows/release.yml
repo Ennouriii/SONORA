@@ -34,7 +34,7 @@ jobs:
           2. Open it. macOS blocks it the first time: go to System Settings → Privacy & Security and click **Open Anyway**.
           3. Play something and click **Allow** when macOS asks for access to system audio.
 
-          Tested on a virtual Mac with macOS 15.8. Not yet tested on physical speakers, headphones or Intel Macs: see docs/STATUS.md.
+          Tested on virtual Macs with macOS 15.8 and 26.7. Not yet tested on physical speakers, headphones or Intel Macs: see docs/STATUS.md.
 
           SHA-256: \`$SUM\`
           NOTES

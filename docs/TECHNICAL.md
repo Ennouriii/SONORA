@@ -48,7 +48,21 @@ The audio thread never allocates, locks, reads files or calls Swift. The interfa
 
 ## Latency
 
-macOS schedules one buffer and one safety margin in each direction. For aggregate devices with taps that margin can be much larger than the device's own: 1024 frames on the test machine. The limiter adds about 1.5 ms. The value shown in the Dashboard is what macOS schedules for your device, plus the hardware's own delay. macOS does not let apps reduce that margin. Buffer size is set in Studio → Settings.
+macOS schedules one buffer and one safety margin in each direction. The limiter adds 1.5 ms. SONORA can take the sound in three ways:
+
+| Route | Taps | Margin on the test machine | Limits |
+|---|---|---|---|
+| Standard | A stereo mix macOS makes of all apps, on any device | 1024 frames each way | None. The default |
+| Direct | The output device's own stream, on its own clock | 100 frames each way on macOS 26, 1024 on macOS 15 | The output must be the macOS default device, not an aggregate, with left and right as its first two channels |
+| Split | Like Direct, but captured and played by two callbacks with a small ring between them | 100 frames each way on macOS 26; 1024 in and 100 out on macOS 15 | Same |
+
+Apps cannot change the margin, only choose the route. If a short route cannot be used, SONORA takes the standard one and says why in Settings. After repeated dropouts it doubles the buffer.
+
+**Measure Latency…** tries ten combinations. `afplay` plays soft noise, SONORA processes it, and a second tap device records the player and SONORA together. Shifting one recording onto the other gives the added delay, exact to the frame, and shows every damaged piece. The fastest clean setup has to stay clean for 12 seconds. It is stored for that output device only. The full table is saved as `Latency Report.txt` in SONORA's data folder.
+
+## Drawing
+
+Meters and spectra are Core Animation layers updated outside SwiftUI, and only while they are visible. With SwiftUI drawing them, each update made macOS lay out the whole window again, which cost far more than the audio.
 
 ## Source map
 
