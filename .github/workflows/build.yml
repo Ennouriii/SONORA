@@ -42,7 +42,7 @@ jobs:
       - name: Compile app and tests
         run: |
           set -o pipefail
-          xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|warning:|BUILD|\*\*" | sort -u
+          xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=400 -Xfrontend -warn-long-function-bodies=1200' 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|warning:|BUILD|\*\*" | sort -u
 
       - name: Unit tests
         run: |

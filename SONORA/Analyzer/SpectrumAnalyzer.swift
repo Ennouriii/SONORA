@@ -59,7 +59,7 @@ struct SpectrumFrame: Equatable {
 /// Drives the FFT at the chosen refresh rate while at least one view is showing it.
 @MainActor @Observable
 final class SpectrumAnalyzer {
-    static let grid = FrequencyResponse.grid(180)
+    nonisolated static let grid = FrequencyResponse.grid(180)
     private(set) var pre = SpectrumFrame()
     private(set) var post = SpectrumFrame()
 

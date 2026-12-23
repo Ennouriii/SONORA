@@ -150,35 +150,18 @@ struct VerticalFader: View {
     let label: String
     @State private var dragStart: Double?
     @FocusState private var focused: Bool
+    private static let inset: CGFloat = 11      // half the cap, so it never leaves the track
+    private var span: Double { range.upperBound - range.lowerBound }
+    private var tint: Color { active ? Theme.accent : Theme.tertiary }
 
     var body: some View {
         GeometryReader { g in
-            let h = g.size.height - 22, mid = g.size.width / 2
-            let y = 11 + h * (1 - (value - range.lowerBound) / (range.upperBound - range.lowerBound)), zero = 11 + h * (range.upperBound / (range.upperBound - range.lowerBound))
             ZStack {
-                Canvas { ctx, size in
-                    var ticks = Path()
-                    for i in 0...8 { let ty = 11 + h * Double(i) / 8, len: CGFloat = i == 4 ? 11 : i % 2 == 0 ? 7 : 4
-                        ticks.move(to: .init(x: mid - 9 - len, y: ty)); ticks.addLine(to: .init(x: mid - 9, y: ty)); ticks.move(to: .init(x: mid + 9, y: ty)); ticks.addLine(to: .init(x: mid + 9 + len, y: ty)) }
-                    ctx.stroke(ticks, with: .color(Theme.stroke), lineWidth: 1)
-                    ctx.fill(Path(roundedRect: .init(x: mid - 2.5, y: 8, width: 5, height: size.height - 16), cornerRadius: 2.5), with: .color(Theme.well))
-                    ctx.stroke(Path(roundedRect: .init(x: mid - 2.5, y: 8, width: 5, height: size.height - 16), cornerRadius: 2.5), with: .color(Theme.stroke), lineWidth: 1)
-                    ctx.fill(Path(.init(x: mid - 1.5, y: min(y, zero), width: 3, height: abs(y - zero))), with: .color(active ? Theme.accent : Theme.tertiary))
-                }
-                RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(focused ? Theme.accent : Theme.stroke))
-                    .overlay(Rectangle().fill(active ? Theme.accent : Theme.tertiary).frame(height: 2).padding(.horizontal, 4))
-                    .frame(width: capWidth, height: 18).shadow(color: .black.opacity(0.35), radius: 2, y: 1).position(x: mid, y: y)
+                Canvas { ctx, size in drawTrack(ctx, size) }
+                cap.position(x: g.size.width / 2, y: y(value, g.size.height))
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1).onChanged { d in
-                focused = true
-                if dragStart == nil { dragStart = value }
-                let fine = NSEvent.modifierFlags.contains(.shift) ? 0.2 : 1.0
-                var v = dragStart! - Double(d.translation.height / h) * (range.upperBound - range.lowerBound) * fine
-                if fine == 1, abs(v) < 0.4 { v = 0 }
-                value = (min(max(v, range.lowerBound), range.upperBound) * 10).rounded() / 10
-            }.onEnded { _ in dragStart = nil })
+            .gesture(drag(height: g.size.height - 2 * Self.inset))
             .simultaneousGesture(TapGesture(count: 2).onEnded { value = 0 })
         }
         .focusable().focused($focused).focusEffectDisabled()
@@ -187,7 +170,50 @@ struct VerticalFader: View {
         .accessibilityElement().accessibilityLabel(label).accessibilityValue(Format.db(value))
         .accessibilityAdjustableAction { _ = bump($0 == .increment ? 0.5 : -0.5) }
     }
-    private func bump(_ d: Double) -> KeyPress.Result { value = min(max(((value + d) * 10).rounded() / 10, range.lowerBound), range.upperBound); return .handled }
+
+    private func y(_ gain: Double, _ height: CGFloat) -> CGFloat {
+        let fraction = CGFloat((range.upperBound - gain) / span)
+        return Self.inset + (height - 2 * Self.inset) * fraction
+    }
+    private func drawTrack(_ ctx: GraphicsContext, _ size: CGSize) {
+        let mid = size.width / 2, usable = size.height - 2 * Self.inset
+        var ticks = Path()
+        for i in 0...8 {
+            let ty = Self.inset + usable * CGFloat(i) / 8
+            let length: CGFloat = i == 4 ? 11 : (i % 2 == 0 ? 7 : 4)
+            for side: CGFloat in [-1, 1] {
+                ticks.move(to: CGPoint(x: mid + side * 9, y: ty))
+                ticks.addLine(to: CGPoint(x: mid + side * (9 + length), y: ty))
+            }
+        }
+        ctx.stroke(ticks, with: .color(Theme.stroke), lineWidth: 1)
+        let slot = Path(roundedRect: CGRect(x: mid - 2.5, y: 8, width: 5, height: size.height - 16), cornerRadius: 2.5)
+        ctx.fill(slot, with: .color(Theme.well)); ctx.stroke(slot, with: .color(Theme.stroke), lineWidth: 1)
+        let now = y(value, size.height), zero = y(0, size.height)
+        ctx.fill(Path(CGRect(x: mid - 1.5, y: min(now, zero), width: 3, height: abs(now - zero))), with: .color(tint))
+    }
+    private var cap: some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(focused ? Theme.accent : Theme.stroke))
+            .overlay(Rectangle().fill(tint).frame(height: 2).padding(.horizontal, 4))
+            .frame(width: capWidth, height: 18)
+            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+    }
+    private func drag(height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 1).onChanged { d in
+            focused = true
+            let start = dragStart ?? value
+            dragStart = start
+            let fine = NSEvent.modifierFlags.contains(.shift)
+            let change = Double(d.translation.height / height) * span * (fine ? 0.2 : 1)
+            var v = start - change
+            if !fine, abs(v) < 0.4 { v = 0 }
+            value = clamped(v)
+        }.onEnded { _ in dragStart = nil }
+    }
+    private func clamped(_ v: Double) -> Double { min(max((v * 10).rounded() / 10, range.lowerBound), range.upperBound) }
+    private func bump(_ d: Double) -> KeyPress.Result { value = clamped(value + d); return .handled }
 }
 
 /// Rotary control. Drag up/down or sideways, double-click to reset, arrows to step.
@@ -202,34 +228,54 @@ struct Knob: View {
     var active = true
     @State private var start: Double?
     @FocusState private var focused: Bool
-    private static let sweep = 270.0
-    private func angle(_ p: Double) -> Angle { .degrees(-225 + Self.sweep * p) }
+    private var tint: Color { active ? Theme.accent : Theme.tertiary }
+    private func angle(_ p: Double) -> Angle { .degrees(-225 + 270 * p) }
 
     var body: some View {
         ZStack {
-            Canvas { ctx, s in
-                let c = CGPoint(x: s.width / 2, y: s.height / 2), r = min(s.width, s.height) / 2 - 3
-                func arc(_ a: Double, _ b: Double) -> Path { Path { $0.addArc(center: c, radius: r, startAngle: angle(min(a, b)), endAngle: angle(max(a, b)), clockwise: false) } }
-                ctx.stroke(arc(0, 1), with: .color(Theme.well), style: .init(lineWidth: 5, lineCap: .round))
-                if abs(position - origin) > 0.002 { ctx.stroke(arc(origin, position), with: .color(active ? Theme.accent : Theme.tertiary), style: .init(lineWidth: 3, lineCap: .round)) }
-                if let detent { let a = angle(detent).radians; ctx.stroke(Path { $0.move(to: .init(x: c.x + cos(a) * (r - 4), y: c.y + sin(a) * (r - 4))); $0.addLine(to: .init(x: c.x + cos(a) * (r + 3), y: c.y + sin(a) * (r + 3))) }, with: .color(Theme.secondary), lineWidth: 1.5) }
-            }
-            Circle().fill(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom)).overlay(Circle().strokeBorder(focused ? Theme.accent : Theme.stroke)).padding(9).shadow(color: .black.opacity(0.35), radius: 3, y: 2)
-            Capsule().fill(active ? Theme.accent : Theme.tertiary).frame(width: 3, height: 11).offset(y: -13).rotationEffect(angle(position) + .degrees(90))
+            Canvas { ctx, size in drawScale(ctx, size) }
+            Circle().fill(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
+                .overlay(Circle().strokeBorder(focused ? Theme.accent : Theme.stroke))
+                .padding(9).shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+            Capsule().fill(tint).frame(width: 3, height: 11).offset(y: -13).rotationEffect(angle(position) + .degrees(90))
         }
         .frame(width: 62, height: 62).contentShape(Circle())
-        .gesture(DragGesture(minimumDistance: 1).onChanged { d in
-            focused = true
-            if start == nil { start = position }
-            var p = min(max(start! + Double(d.translation.width - d.translation.height) / (NSEvent.modifierFlags.contains(.shift) ? 900 : 180), 0), 1)
-            if let detent, abs(p - detent) < 0.018 { p = detent }
-            position = p
-        }.onEnded { _ in start = nil })
+        .gesture(drag)
         .simultaneousGesture(TapGesture(count: 2).onEnded { position = reset })
         .focusable().focused($focused).focusEffectDisabled()
-        .onKeyPress(.upArrow) { step(0.02) }.onKeyPress(.downArrow) { step(-0.02) }.onKeyPress(.rightArrow) { step(0.02) }.onKeyPress(.leftArrow) { step(-0.02) }
+        .onKeyPress(.upArrow) { step(0.02) }.onKeyPress(.downArrow) { step(-0.02) }
+        .onKeyPress(.rightArrow) { step(0.02) }.onKeyPress(.leftArrow) { step(-0.02) }
         .help("Drag to adjust. Hold Shift for fine control, double-click to reset.")
-        .accessibilityElement().accessibilityLabel(label).accessibilityValue(valueText).accessibilityAdjustableAction { _ = step($0 == .increment ? 0.02 : -0.02) }
+        .accessibilityElement().accessibilityLabel(label).accessibilityValue(valueText)
+        .accessibilityAdjustableAction { _ = step($0 == .increment ? 0.02 : -0.02) }
+    }
+
+    private func drawScale(_ ctx: GraphicsContext, _ size: CGSize) {
+        let c = CGPoint(x: size.width / 2, y: size.height / 2), r = min(size.width, size.height) / 2 - 3
+        func arc(_ a: Double, _ b: Double) -> Path {
+            Path { $0.addArc(center: c, radius: r, startAngle: angle(min(a, b)), endAngle: angle(max(a, b)), clockwise: false) }
+        }
+        func point(_ p: Double, _ radius: CGFloat) -> CGPoint {
+            let a = CGFloat(angle(p).radians)
+            return CGPoint(x: c.x + cos(a) * radius, y: c.y + sin(a) * radius)
+        }
+        ctx.stroke(arc(0, 1), with: .color(Theme.well), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        if abs(position - origin) > 0.002 { ctx.stroke(arc(origin, position), with: .color(tint), style: StrokeStyle(lineWidth: 3, lineCap: .round)) }
+        if let detent {
+            var mark = Path(); mark.move(to: point(detent, r - 4)); mark.addLine(to: point(detent, r + 3))
+            ctx.stroke(mark, with: .color(Theme.secondary), lineWidth: 1.5)
+        }
+    }
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 1).onChanged { d in
+            focused = true
+            let from = start ?? position
+            start = from
+            let travel: Double = NSEvent.modifierFlags.contains(.shift) ? 900 : 180
+            var p = min(max(from + Double(d.translation.width - d.translation.height) / travel, 0), 1)
+            if let detent, abs(p - detent) < 0.018 { p = detent }
+            position = p
+        }.onEnded { _ in start = nil }
     }
     private func step(_ d: Double) -> KeyPress.Result { position = min(max(position + d, 0), 1); return .handled }
 }
