@@ -5,12 +5,12 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == "true" ]] || { echo "ci-audio: refuses to change privacy settings outside CI. On your own Mac, run the SystemAudioTests with TEST_RUNNER_SONORA_E2E=1 and allow the permission dialog."; exit 1; }
 # Before permission is granted, macOS shows its dialog and Core Audio blocks. The app must still quit when asked.
 APP=build/dd/Build/Products/Debug/SONORA.app
-SONORA_DATA_DIR="$(mktemp -d)" "$APP/Contents/MacOS/SONORA" >/dev/null 2>&1 & PID=$!
-sleep 8; mkdir -p build/ci/shots; screencapture -x build/ci/shots/permission.png || true
+# Started like from Finder, so that macOS asks for SONORA itself.
+open -n --env SONORA_DATA_DIR="$(mktemp -d)" "$APP"
+sleep 8; PID=$(pgrep -x SONORA | head -1); mkdir -p build/ci/shots; screencapture -x build/ci/shots/permission.png || true
 osascript -e 'with timeout of 5 seconds' -e 'tell application id "app.sonora.SONORA" to quit' -e 'end timeout' || echo "ci-audio: quit event failed"
 for i in $(seq 50); do kill -0 $PID 2>/dev/null || break; sleep 0.1; done
 if kill -0 $PID 2>/dev/null; then echo "ci-audio: error: app does not quit while the permission dialog is open"; sample $PID 1 -mayDie 2>/dev/null | head -60; kill -9 $PID; else echo "ci-audio: app quits while the permission dialog is open"; fi
-wait $PID 2>/dev/null || true
 for DB in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
   for C in "0|app.sonora.SONORA" "1|/bin/bash"; do
     sudo sqlite3 "$DB" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) values('kTCCServiceAudioCapture','${C#*|}',${C%%|*},2,3,1,'UNUSED',0)" || echo "ci-audio: could not grant access to $C"
