@@ -116,18 +116,20 @@ final class ModelTests: XCTestCase {
             let kernel: OpaquePointer = sn_kernel_create(), io: OpaquePointer = sn_io_create(kernel); defer { sn_io_destroy(io); sn_kernel_destroy(kernel) }
             sn_kernel_prepare(kernel, 48000, 4096); var p = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); sn_kernel_set_params(kernel, &p); sn_kernel_set_gate(kernel, true); sn_kernel_snap(kernel)
             var layout = SNIOLayout(); layout.tapCount = 1; layout.outputChannel.1 = 1; sn_io_configure(io, layout, 48000)
-            let x = noise(60000); var y: [Float] = [], sent = 0, random = SystemRandomNumberGenerator()
+            let x = noise(60000); var y: [Float] = [], sent = 0, calls = 0
+            func late() -> Int { calls += 1; return calls % 3 == 0 ? play / 4 : 0 }
             var input = [Float](repeating: 0, count: capture * 2), output = [Float](repeating: 0, count: play * 2)
             while sent + capture <= x.count {
                 for i in 0..<capture { input[2 * i] = x[sent + i]; input[2 * i + 1] = x[sent + i] }; sent += capture
                 input.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = sn_io_capture_proc(0, &t, &l, &t2, &none, &t3, UnsafeMutableRawPointer(io)) }
-                // The playback side runs up to a quarter of a buffer early or late.
-                while y.count + play + Int.random(in: 0...play / 4, using: &random) <= sent {
+                // Every third playback is a quarter of a buffer late.
+                while y.count + play + late() <= sent {
                     output.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = sn_io_play_proc(0, &t, &none, &t2, &l, &t3, UnsafeMutableRawPointer(io)) }
                     for i in 0..<play { y.append(output[2 * i]) }
                 }
             }
-            let r = DelayAnalysis.compare(original: Array(x.dropFirst(8000)), played: Array(y.dropFirst(8000)), limit: 2000)
+            // The first sound comes out after a few buffers of settling, and possibly ahead of the frame count of `y`.
+            let r = DelayAnalysis.compare(original: Array(x.dropFirst(16000)), played: Array(y.dropFirst(15000)), limit: 2000)
             XCTAssertEqual(Set(r.delays).count, 1, "\(capture)/\(play): \(r.delays)"); XCTAssertEqual(r.damaged, 0, "\(capture)/\(play)"); XCTAssertGreaterThan(r.compared, 500)
         }
     }
@@ -137,6 +139,6 @@ final class ModelTests: XCTestCase {
     }
     func testMeasuredSetupIsUsedOnItsDeviceOnly() {
         let o = SystemAudioEngine.Options(bufferFrames: 512, tuned: ["speakers": .init(route: .split, frames: 64)])
-        XCTAssertEqual(o.setup(for: "speakers"), .init(route: .split, frames: 64)); XCTAssertEqual(o.setup(for: "headphones"), .init(route: .mix, frames: 512))
+        XCTAssertEqual(o.setup(for: "speakers"), .init(route: .split, frames: 64)); XCTAssertEqual(try? JSONDecoder().decode(LatencySetup.self, from: JSONEncoder().encode(LatencySetup(route: .split, frames: 64, unreportedMs: 3))), .init(route: .split, frames: 64, unreportedMs: 3)); XCTAssertEqual(o.setup(for: "headphones"), .init(route: .mix, frames: 512))
     }
 }

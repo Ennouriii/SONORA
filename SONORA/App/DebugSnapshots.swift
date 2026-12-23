@@ -12,7 +12,7 @@ import SwiftUI
             let main = delegate.showMainWindow()
             await wait(4); save(main, folder, "main")
             for s in AppSection.allCases { let w = delegate.showStudio(s); await wait(s == .plugins ? 4 : 1.5); save(w, folder, "studio-\(s.rawValue)") }
-            model.settings.appearance = .light; await wait(1.5); save(main, folder, "main-light")
+            model.settings.appearance = .light; main.makeKeyAndOrderFront(nil); await wait(1.5); save(main, folder, "main-light")
             model.settings.appearance = .dark
             let menu = NSHostingView(rootView: AnyView(MenuBarView(openMain: {}).environment(model))); menu.frame.size = menu.fittingSize
             let w = NSWindow(contentRect: menu.frame, styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = menu; w.orderFront(nil)

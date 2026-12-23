@@ -462,7 +462,8 @@ final class SystemAudioEngine: @unchecked Sendable {
         shownSpan = sn_io_span(io)
         let estimate = player.map { 2 * info.bufferFrames + device.object.safetyFrames(kAudioObjectPropertyScopeInput) + $0.device.safetyFrames(kAudioObjectPropertyScopeOutput) } ?? device.roundTripFrames
         let frames = (shownSpan > 0 ? Double(shownSpan) : Double(estimate)) + Double(sn_kernel_latency_frames(kernel))
-        info.addedMs = (frames / info.sampleRate + insertLatency) * 1000
+        let tuned = options.tuned[d.uid].map { $0.route == info.route ? $0.unreportedMs : 0 } ?? 0
+        info.addedMs = (frames / info.sampleRate + insertLatency) * 1000 + tuned
         info.latencyMs = info.addedMs + Double(d.latencyFrames) / info.sampleRate * 1000
         publish()
     }

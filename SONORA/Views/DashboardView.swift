@@ -126,7 +126,7 @@ struct EngineHealthPanel: View {
             HStack(alignment: .top, spacing: 0) {
                 cell("Audio thread load", "of the time available") { String(format: "%.1f %%", $0.meters.stats.load * 100) }
                 cell("SONORA CPU", "of one core") { String(format: "%.0f %%", $0.meters.processCPU) }
-                cell("Latency", "\(String(format: "%.1f", i.addedMs)) ms of it from SONORA") { $0.engineInfo.state.isRunning ? String(format: "%.1f ms", $0.engineInfo.latencyMs) : "–" }
+                cell("Latency", "\(String(format: "%.1f", i.addedMs)) ms from SONORA") { $0.engineInfo.state.isRunning ? String(format: "%.1f ms", $0.engineInfo.latencyMs) : "–" }
                 cell("Dropouts", "since launch") { let s = $0.meters.stats; return "\(s.discontinuities + s.overruns)" }
                 cell("Reconnects", "since launch") { "\($0.engineInfo.restarts)" }
             }

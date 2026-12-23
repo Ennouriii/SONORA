@@ -14,16 +14,17 @@ namespace {
 /// Audio on its way from the capture callback to the playback callback of the split route.
 struct Bridge {
     static constexpr uint64_t kFrames = 8192, kMask = kFrames - 1;
-    static constexpr int kMargin = 16;          // more than one buffer in reserve; grows by itself when that is too little
+    static constexpr int kMargin = 16;          // more than one buffer in reserve
+    static constexpr int kStep = 32;            // how much the reserve grows, on top of what was missing, when it was too small
     std::vector<float> data = std::vector<float>((size_t)kFrames * SN_MAX_SOURCES * 2);
     std::atomic<uint64_t> written{0};
     std::atomic<uint32_t> version{0};           // seqlock around the two values below
     std::atomic<uint64_t> stampFrame{0}, stampHost{0};
     double expected = -1; int settling = 50;    // capture side only
     uint64_t read = 0, seen = 0;                // playback side only
-    bool primed = false;
+    bool primed = false, missed = false;
     float *tap(int t) { return data.data() + (size_t)t * kFrames * 2; }
-    void reset() { written = 0; stampFrame = 0; stampHost = 0; expected = -1; settling = 50; read = 0; seen = 0; primed = false; }
+    void reset() { written = 0; stampFrame = 0; stampHost = 0; expected = -1; settling = 50; read = 0; seen = 0; primed = false; missed = false; }
 };
 } // namespace
 
@@ -200,9 +201,10 @@ OSStatus sn_io_play_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffe
     if (br.primed && w - br.read > Bridge::kFrames / 2) br.primed = false;       // playback was held up: catch up
     if (!br.primed && w >= need + Bridge::kMargin) { br.read = w - need - Bridge::kMargin; br.primed = true; }
     if (br.primed) {
+        // Too little last time: go back a little, so that the reserve is larger from now on and this ends by itself.
+        if (br.missed && w > br.read) { br.read -= std::min<uint64_t>(br.read, Bridge::kStep); br.missed = false; }
         const int have = (int)std::min(w - br.read, need);
-        // Too little: play what there is. The reserve then stays larger by the missing part, so this ends by itself.
-        if (have < frames && io->settling == 0) io->gaps.fetch_add(1, std::memory_order_relaxed);
+        if (have < frames) { br.missed = true; if (io->settling == 0) io->gaps.fetch_add(1, std::memory_order_relaxed); }
         if (outTime && (outTime->mFlags & kAudioTimeStampHostTimeValid)) {
             const uint32_t v = br.version.load(std::memory_order_acquire);
             const uint64_t frame = br.stampFrame.load(std::memory_order_relaxed), host = br.stampHost.load(std::memory_order_relaxed);

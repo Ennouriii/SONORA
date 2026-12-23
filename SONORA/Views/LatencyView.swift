@@ -37,10 +37,10 @@ struct LatencyView: View {
     }
     private func row(_ x: LatencyResult, isBest: Bool) -> some View {
         GridRow {
-            Text(x.setup.route.title)
+            Text(x.setup.route.title).fixedSize()
             Text("\(x.usedFrames > 0 ? x.usedFrames : x.setup.frames)")
             Text(x.problem == nil ? Self.ms(x.heardMs) : "–")
-            Text(x.problem ?? (x.isStable ? "Clean for \(Int(x.seconds.rounded())) s" : "Dropouts")).lineLimit(2)
+            Text(x.problem ?? (x.isStable ? "Clean for \(Int(x.seconds.rounded())) s" : "Dropouts")).fixedSize(horizontal: false, vertical: true)
         }.font(.readout).foregroundStyle(isBest ? Theme.accent : x.isStable ? Theme.text : Theme.tertiary)
     }
 

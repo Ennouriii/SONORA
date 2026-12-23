@@ -251,5 +251,5 @@ final class LatencyTest: @unchecked Sendable {
 }
 
 extension CaptureRoute {
-    var title: String { switch self { case .mix: "Standard route"; case .stream: "Direct route"; case .split: "Direct route with separate playback" } }
+    var title: String { switch self { case .mix: "Standard route"; case .stream: "Direct route"; case .split: "Split route" } }
 }

@@ -44,7 +44,11 @@ enum CaptureRoute: String, Codable, CaseIterable, Hashable {
 }
 
 /// The fastest settings that ran without a fault on one output device, found by the latency test.
-struct LatencySetup: Codable, Hashable { var route: CaptureRoute; var frames: Int }
+struct LatencySetup: Codable, Hashable {
+    var route: CaptureRoute
+    var frames: Int
+    var unreportedMs = 0.0                      // delay found in the audio beyond what macOS reports for this route
+}
 
 struct AppSettings: Codable, Hashable {
     enum Appearance: String, Codable, CaseIterable { case dark, light, system }
