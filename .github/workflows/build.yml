@@ -62,7 +62,7 @@ jobs:
           scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
 
       - name: Screenshots
-        timeout-minutes: 4
+        timeout-minutes: 7
         if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
         run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 

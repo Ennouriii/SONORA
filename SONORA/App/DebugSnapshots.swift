@@ -17,16 +17,30 @@ import SwiftUI
             let menu = NSHostingView(rootView: AnyView(MenuBarView(openMain: {}).environment(model))); menu.frame.size = menu.fittingSize
             let w = NSWindow(contentRect: menu.frame, styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = menu; w.orderFront(nil)
             await wait(1); save(w, folder, "menubar")
-            // Made-up numbers, only to look at the layout.
-            let sample = [LatencyResult(setup: .init(route: .mix, frames: 512), usedFrames: 512, heardMs: 24.1, compared: 1, seconds: 3), LatencyResult(setup: .init(route: .split, frames: 32), usedFrames: 32, heardMs: 5.2, gaps: 3, compared: 1, seconds: 3), LatencyResult(setup: .init(route: .stream, frames: 32), problem: "The output is an aggregate device."), LatencyResult(setup: .init(route: .split, frames: 64), usedFrames: 64, heardMs: 7.2, heardMin: 7.2, heardMax: 7.2, compared: 1, seconds: 12)]
-            model.latency = .init(report: .init(results: sample, best: sample[3], deviceName: "Sample Output"))
+            w.orderOut(nil)
+            await cpu(main, "small window"); await cpu(delegate.showStudio(.dashboard), "Dashboard"); await cpu(delegate.showStudio(.analyzer), "Audio Analyzer")
+            // The whole latency test, started as the button does.
+            model.measureLatency(); let began = Date()
+            while model.isMeasuring, Date().timeIntervalSince(began) < 170 { await wait(0.5) }
+            print("MEASURED latency test in the app: \(Int(Date().timeIntervalSince(began))) s, best \(model.latency.report?.best.map { "\($0.setup.route.rawValue) \($0.setup.frames), \(String(format: "%.1f", $0.heardMs)) ms" } ?? "none"), problem \(model.latency.problem ?? "none")")
             let sheet = NSHostingView(rootView: AnyView(LatencyView().environment(model))); sheet.frame.size = sheet.fittingSize
-            w.setContentSize(sheet.frame.size); w.contentView = sheet; await wait(1); save(w, folder, "latency")
+            w.setContentSize(sheet.frame.size); w.contentView = sheet; w.orderFront(nil); await wait(1); save(w, folder, "latency"); w.orderOut(nil)
+            model.useMeasuredSetup(); let settings = delegate.showStudio(.settings); await wait(3); save(settings, folder, "settings-tuned")
+            let i = model.engineInfo
+            print("MEASURED after choosing it: \(i.state), route \(i.route.rawValue), \(i.bufferFrames) frames, shows \(String(format: "%.1f", i.addedMs)) ms added")
+            try? model.latency.report?.text.write(toFile: folder + "/latency-report.txt", atomically: true, encoding: .utf8)
+            fflush(stdout)
             NSApp.terminate(nil)
         }
         return true
     }
     private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+    private static func cpu(_ w: NSWindow, _ name: String) async {
+        w.makeKeyAndOrderFront(nil); await wait(4)
+        let a = CPUTime.process(), t = CPUTime.threads(); await wait(6)
+        let b = CPUTime.process(), u = CPUTime.threads()
+        print("MEASURED debug build, \(name) open: \(String(format: "%.1f", (b - a) / 6 * 100)) % CPU, of that main thread \(String(format: "%.1f", (u.main - t.main) / 6 * 100)) %, audio \(String(format: "%.1f", (u.audio - t.audio) / 6 * 100)) %")
+    }
     private static func save(_ w: NSWindow, _ folder: String, _ name: String) {
         guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
         v.cacheDisplay(in: v.bounds, to: rep)
