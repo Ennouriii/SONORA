@@ -8,7 +8,7 @@ struct MenuBarView: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                VStack(alignment: .leading, spacing: 1) { Text("SONORA").font(.system(size: 13, weight: .bold)).kerning(1.5); Text(EngineText.title(model.engineInfo.state, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary) }
+                VStack(alignment: .leading, spacing: 1) { Text("SONORA").font(.system(size: 13, weight: .bold)).kerning(1.5); Text(EngineText.title(model.engineInfo.shown, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary) }
                 Spacer(); Toggle("SONORA", isOn: $model.isOn).toggleStyle(LitSwitch())
             }
             if model.engineInfo.permissionSuspect { Text("macOS is not passing audio to SONORA. Open the main window to fix this.").font(.caption11).foregroundStyle(Theme.accent).fixedSize(horizontal: false, vertical: true) }

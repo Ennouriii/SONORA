@@ -8,7 +8,7 @@ struct DashboardView: View {
             EngineBanner()
             HStack(alignment: .top, spacing: 14) { MasterPanel(); ChannelPanel().frame(width: 330) }.fixedSize(horizontal: false, vertical: true)
             Panel(title: "Current sound", trailing: { PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 180) }) {
-                ResponseGraph(showSpectrum: model.settings.analyzer.enabled, interactive: false).frame(height: 190).clipShape(RoundedRectangle(cornerRadius: 6)).live(meters: false, spectrum: true)
+                ResponseGraph(showSpectrum: model.settings.analyzer.enabled, interactive: false).frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 6)).live(meters: false, spectrum: true)
                 HStack(spacing: 18) {
                     fact("Profile", model.activeProfileDescription)
                     fact("Effects", model.sound.effects.activeNames.isEmpty ? "None" : model.sound.effects.activeNames.joined(separator: ", "))
@@ -34,7 +34,7 @@ struct EngineBanner: View {
                     Image(systemName: "power").font(.system(size: 18, weight: .semibold)).foregroundStyle(model.isOn ? Theme.onAccent : Theme.secondary).frame(width: 44, height: 44)
                         .background(model.isOn ? Theme.accent : Theme.raised, in: Circle()).overlay(Circle().strokeBorder(Theme.stroke))
                 }.buttonStyle(.plain).accessibilityLabel(model.isOn ? "Turn SONORA off" : "Turn SONORA on")
-                VStack(alignment: .leading, spacing: 3) { Text(EngineText.title(i.state, bypass: model.bypass)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text); Text(EngineText.detail(i)).font(.label).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true) }
+                VStack(alignment: .leading, spacing: 3) { Text(EngineText.title(i.shown, bypass: model.bypass)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text); Text(EngineText.detail(i)).font(.label).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true) }
                 Spacer()
                 Button(model.bypass ? "Resume Processing" : "Compare Original") { model.bypass.toggle() }.buttonStyle(QuietButton(prominent: model.bypass)).disabled(!model.isOn).help("Hear the audio without EQ and effects")
                 Button("Emergency Bypass") { model.emergencyBypass() }.buttonStyle(QuietButton(danger: true)).disabled(!model.isOn).help("Disconnect SONORA immediately and let macOS play audio directly")
@@ -64,7 +64,7 @@ enum EngineText {
         }
     }
     static func detail(_ i: SystemAudioEngine.Info) -> String {
-        switch i.state {
+        switch i.shown {
         case .off: "macOS is playing audio directly."
         case .starting: i.slowStart ? "If macOS asks, allow SONORA to record system audio." : "Connecting to the output device."
         case .listening: "Processing begins with the next sound\(i.device.map { " on \($0.name)" } ?? "")."

@@ -159,6 +159,17 @@ final class SystemAudioTests: XCTestCase {
         let gone = expectation(description: "removed"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); sn_plugin_chain_destroy(chain); sn_plugin_node_destroy(node); XCTAssertEqual(gain(), 0, accuracy: 0.05)
     }
 
+    /// Without sound the engine lets go of the device, so the Mac can sleep, and continues with the next sound.
+    func testE_PausesWhenNothingPlaysAndResumes() throws {
+        func hardwareRuns() -> Bool { AudioObject(id: OutputDevice.systemDefault()!.id).get(kAudioDevicePropertyDeviceIsRunningSomewhere, default: UInt32(0)) != 0 }
+        engine.idleAfter = 2; let first = try play(tone(1000)); XCTAssertGreaterThan(first, 0); apply(eq(6)); startActive(); Thread.sleep(forTimeInterval: 3); XCTAssertFalse(engine.currentInfo().idle, "keeps running while something plays")
+        players.last?.terminate(); let quiet = Date(); wait("pause") { engine.currentInfo().idle }; let pausedAfter = Date().timeIntervalSince(quiet); wait("hardware released", 5) { !hardwareRuns() }
+        let url = try tone(1000), p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); p.arguments = [url.path]; try p.run(); players.append(p)
+        var began: Date?; wait("resume") { if began == nil, let o = AudioProcess.object(for: p.processIdentifier), AudioObject(id: o).get(kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0 { began = Date() }; return began != nil && !engine.currentInfo().idle }
+        let delay = Date().timeIntervalSince(try XCTUnwrap(began)); Thread.sleep(forTimeInterval: 0.5); XCTAssertEqual(engine.currentInfo().restarts, 0); let l = try Listener([XCTUnwrap(AudioProcess.object(for: p.processIdentifier)), own()]).levels(1000); XCTAssertEqual(l[1] - l[0], 6, accuracy: 0.05)
+        print("MEASURED pause without sound: after \(String(format: "%.1f", pausedAfter)) s (limit set to 2 s), output device released, resumed within \(String(format: "%.0f", delay * 1000)) ms of the next sound")
+    }
+
     // MARK: The packaged app (SONORA_APP points at the .app taken from the DMG)
 
     private func launchPackagedApp(_ change: (inout Configuration) -> Void) throws -> Process {

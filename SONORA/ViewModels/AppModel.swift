@@ -70,6 +70,9 @@ final class AppModel {
     @ObservationIgnored private var impulseKey = ""
     @ObservationIgnored private var started = false
     @ObservationIgnored private var stateSince = Date()
+    @ObservationIgnored private let hal = DispatchQueue(label: "sonora.hal", qos: .userInitiated)
+    @ObservationIgnored private var querying: Set<String> = []
+    @ObservationIgnored private var queryAgain: [String: () -> Void] = [:]
 
     init(store: ConfigurationStore = ConfigurationStore()) {
         self.store = store
@@ -105,12 +108,32 @@ final class AppModel {
         hotKeys = HotKeys { [weak self] in self?.perform($0) }
         refusedShortcuts = hotKeys?.register(settings.shortcuts) ?? []
         applyAppearance()
-        refreshDevices(); refreshApps(); reloadImpulse(); push()
-        if settings.engineEnabled { startEngine() }
+        reloadImpulse(); push(); refreshDevices()
+        refreshApps { [weak self] in if let self, self.settings.engineEnabled { self.startEngine() } }
         evaluateAutomation()
     }
 
-    func shutdown() { engine.stopNow(); pluginRecords = plugins.loaded.isEmpty ? pluginRecords : plugins.capturedRecords(); store.saveNow(configuration) }
+    /// Returns false when Core Audio did not answer in time.
+    func shutdown() -> Bool {
+        let stopped = engine.stopNow()
+        pluginRecords = plugins.loaded.isEmpty ? pluginRecords : plugins.capturedRecords(); store.saveNow(configuration)
+        return stopped
+    }
+
+    /// Core Audio calls block while macOS shows its permission dialog, so none may run on the main thread.
+    /// One query per name is in flight at a time; a request made meanwhile runs once afterwards.
+    private func query<T>(_ name: String, _ work: @escaping () -> T, _ done: @escaping @MainActor (T) -> Void) {
+        guard querying.insert(name).inserted else { queryAgain[name] = { [weak self] in MainActor.assumeIsolated { self?.query(name, work, done) } }; return }
+        hal.async {
+            let result = work()
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.querying.remove(name); done(result); self.queryAgain.removeValue(forKey: name)?()
+                }
+            }
+        }
+    }
 
     var configuration: Configuration {
         Configuration(sound: sound, master: master, bypass: bypass, activePresetID: activePresetID, settings: settings, presets: presets, deviceProfiles: deviceProfiles, apps: appSettings, rules: rules, headphones: headphones, plugins: pluginRecords)
@@ -153,8 +176,12 @@ final class AppModel {
         refreshApps()
         if engineInfo.state == .starting, !engineInfo.slowStart, Date().timeIntervalSince(stateSince) > 2 { engineInfo.slowStart = true }
         if sound.effects.loudness.enabled || appSettings.values.contains(where: { $0.processing == .preset }) {
-            let volume = engineInfo.device?.systemVolumeDb() ?? 0, a = max(0, -(volume + master.gain))
-            if abs(a - listeningAttenuation) > 0.5 { listeningAttenuation = a; push() }
+            let device = engineInfo.device
+            query("volume", { device?.systemVolumeDb() ?? 0 }) { [weak self] volume in
+                guard let self else { return }
+                let a = max(0, -(volume + self.master.gain))
+                if abs(a - self.listeningAttenuation) > 0.5 { self.listeningAttenuation = a; self.push() }
+            }
         }
     }
 
@@ -197,7 +224,12 @@ final class AppModel {
 
     // MARK: Devices
 
-    func refreshDevices() { devices = OutputDevice.all(); systemDefaultDevice = OutputDevice.systemDefault() }
+    func refreshDevices() {
+        query("devices", { (OutputDevice.all(), OutputDevice.systemDefault()) }) { [weak self] all, current in
+            if self?.devices != all { self?.devices = all }
+            if self?.systemDefaultDevice != current { self?.systemDefaultDevice = current }
+        }
+    }
     private(set) var systemDefaultDevice: OutputDevice?
 
     private func outputChanged(to d: OutputDevice) {
@@ -220,8 +252,10 @@ final class AppModel {
 
     // MARK: Applications
 
-    func refreshApps() {
-        let now = AudioAppResolver.group(AudioProcess.all())
+    func refreshApps(then: (() -> Void)? = nil) {
+        query("apps", { AudioAppResolver.group(AudioProcess.all()) }) { [weak self] now in self?.appsChanged(to: now); then?() }
+    }
+    private func appsChanged(to now: [AudioApp]) {
         guard now != apps else { return }
         let structureChanged = now.map(\.id) != apps.map(\.id) || now.map(\.processes) != apps.map(\.processes)
         apps = now

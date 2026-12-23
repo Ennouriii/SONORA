@@ -186,8 +186,8 @@ private struct OutputBar: View {
                     .menuStyle(.button).buttonStyle(WellButton()).frame(width: 236).accessibilityLabel("Output device")
             }
             HStack(spacing: 6) {
-                Circle().fill(EngineText.color(i.state)).frame(width: 6, height: 6)
-                Text(i.permissionSuspect ? "macOS is not passing audio to SONORA." : EngineText.title(i.state, bypass: model.bypass) + " · " + EngineText.detail(i)).font(.caption11).foregroundStyle(i.permissionSuspect ? Theme.accent : Theme.tertiary).lineLimit(1).truncationMode(.tail)
+                Circle().fill(EngineText.color(i.shown)).frame(width: 6, height: 6)
+                Text(i.permissionSuspect ? "macOS is not passing audio to SONORA." : EngineText.title(i.shown, bypass: model.bypass) + " · " + EngineText.detail(i)).font(.caption11).foregroundStyle(i.permissionSuspect ? Theme.accent : Theme.tertiary).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 6)
                 if i.permissionSuspect { Button("Allow…") { PermissionNote.openSettings() }.buttonStyle(QuietButton(prominent: true)) }
                 else { Button("Emergency Bypass") { model.emergencyBypass() }.buttonStyle(.plain).font(.caption11).foregroundStyle(model.isOn ? Theme.danger : Theme.tertiary).disabled(!model.isOn).help("Disconnect SONORA immediately and let macOS play audio directly") }

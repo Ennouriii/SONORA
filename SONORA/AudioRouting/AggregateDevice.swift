@@ -9,7 +9,6 @@ final class AggregateDevice {
     /// Streams contributed by the hardware itself (e.g. the microphone of a USB headset).
     private(set) var hardwareInputStreams = 0
 
-    /// `tapOnly` builds an aggregate without hardware, used by diagnostics.
     init(output: OutputDevice, taps: [ProcessTap]) throws {
         // Aggregates cannot nest: use the members of a user-made aggregate or multi-output device directly.
         let members = output.isAggregate ? (AudioObject(id: output.id).getSubDevices() ?? [output.uid]) : [output.uid]

@@ -6,16 +6,18 @@ set -euo pipefail
 # Before permission is granted, macOS shows its dialog and Core Audio blocks. The app must still quit when asked.
 APP=build/dd/Build/Products/Debug/SONORA.app
 SONORA_DATA_DIR="$(mktemp -d)" "$APP/Contents/MacOS/SONORA" >/dev/null 2>&1 & PID=$!
-sleep 8; osascript -e 'with timeout of 5 seconds' -e 'tell application id "app.sonora.SONORA" to quit' -e 'end timeout' || echo "ci-audio: quit event failed"
+sleep 8; mkdir -p build/ci/shots; screencapture -x build/ci/shots/permission.png || true
+osascript -e 'with timeout of 5 seconds' -e 'tell application id "app.sonora.SONORA" to quit' -e 'end timeout' || echo "ci-audio: quit event failed"
 for i in $(seq 50); do kill -0 $PID 2>/dev/null || break; sleep 0.1; done
-if kill -0 $PID 2>/dev/null; then echo "ci-audio: error: app does not quit while the permission dialog is open"; kill -9 $PID; else echo "ci-audio: app quits while the permission dialog is open"; fi
+if kill -0 $PID 2>/dev/null; then echo "ci-audio: error: app does not quit while the permission dialog is open"; sample $PID 1 -mayDie 2>/dev/null | head -60; kill -9 $PID; else echo "ci-audio: app quits while the permission dialog is open"; fi
 wait $PID 2>/dev/null || true
 for DB in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
   for C in "0|app.sonora.SONORA" "1|/bin/bash"; do
     sudo sqlite3 "$DB" "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) values('kTCCServiceAudioCapture','${C#*|}',${C%%|*},2,3,1,'UNUSED',0)" || echo "ci-audio: could not grant access to $C"
   done
 done
-sudo killall tccd || true; sleep 1
+# The dialog above was never answered. Restart the audio service, which would otherwise keep waiting for it.
+sudo killall tccd coreaudiod || true; sleep 3
 DMG=$(ls build/SONORA-*.dmg 2>/dev/null | head -1 || true)
 if [[ -n "$DMG" ]]; then M=$(mktemp -d); hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$M" >/dev/null; ditto "$M/SONORA.app" /Applications/SONORA.app; hdiutil detach "$M" >/dev/null; echo "ci-audio: installed the app from $DMG"; fi
 TEST_RUNNER_SONORA_APP=/Applications/SONORA.app TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -only-testing:SONORATests/SystemAudioTests \

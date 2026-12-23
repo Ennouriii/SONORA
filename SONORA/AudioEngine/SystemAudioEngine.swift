@@ -27,6 +27,9 @@ final class SystemAudioEngine: @unchecked Sendable {
         var restarts = 0
         var ownTaps = 0
         var slowStart = false                   // set by the UI when starting takes unusually long
+        var idle = false                        // paused because nothing is playing; the next sound resumes it
+        /// What the interface shows: a paused engine is simply ready.
+        var shown: State { idle && state == .active ? .listening : state }
     }
     struct Options: Equatable { var outputUID: String?; var bufferFrames = 512 }
 
@@ -40,7 +43,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var wanted = false
     private var options = Options()
     private var plan = TapPlan()
-    private var info = Info()
+    private var info = Info() { didSet { snapshotLock.lock(); snapshot = info; snapshotLock.unlock() } }
     private var globalTap: ProcessTap?
     private var appTaps: [ProcessTap] = []
     private var device: AggregateDevice?
@@ -54,6 +57,16 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var stalledTicks = 0
     private var listeningSince = Date()
     private var insertLatency = 0.0
+    private var quietSince = Date()
+    private var lastHeard: UInt64 = 0
+    private let playbackEvents: PropertyListeners
+
+    // Readable from any thread, also while the queue waits for Core Audio.
+    private let snapshotLock = NSLock()
+    private var snapshot = Info()
+
+    /// Seconds without sound until I/O pauses. A running audio callback keeps the Mac from going to sleep.
+    var idleAfter = 30.0
     private var workspaceTokens: [NSObjectProtocol] = []
 
     /// Called on the engine queue whenever `Info` changes.
@@ -66,6 +79,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         io = sn_io_create(kernel)
         hardware = PropertyListeners(queue: queue)
         deviceEvents = PropertyListeners(queue: queue)
+        playbackEvents = PropertyListeners(queue: queue)
         hardware.add(.system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.defaultOutputChanged() }
         hardware.add(.system, kAudioHardwarePropertyDevices) { [weak self] in self?.deviceListChanged() }
         hardware.add(.system, kAudioHardwarePropertyServiceRestarted) { [weak self] in self?.scheduleRestart("The macOS audio service restarted", after: 1) }
@@ -105,7 +119,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     func setInsert(_ render: SNInsertRender?, _ context: UnsafeMutableRawPointer?, released: @escaping () -> Void) {
         queue.async { [self] in
             sn_kernel_set_insert(kernel, render, context)
-            if procID == nil { sn_kernel_snap(kernel) }
+            if procID == nil || info.idle { sn_kernel_snap(kernel) }
             let deadline = Date().addingTimeInterval(1)
             while !sn_kernel_insert_settled(kernel), Date() < deadline { usleep(2000) }
             if !sn_kernel_insert_settled(kernel) { teardown(); sn_kernel_snap(kernel); scheduleRestart("Reloading plugins", after: 0) }
@@ -113,8 +127,8 @@ final class SystemAudioEngine: @unchecked Sendable {
             released()
         }
     }
-    func perform(_ work: @escaping (OpaquePointer) -> Void) { queue.async { [self] in work(kernel); if procID == nil { sn_kernel_snap(kernel) }; publishLatency() } }
-    func currentInfo() -> Info { queue.sync { info } }
+    func perform(_ work: @escaping (OpaquePointer) -> Void) { queue.async { [self] in work(kernel); if procID == nil || info.idle { sn_kernel_snap(kernel) }; publishLatency() } }
+    func currentInfo() -> Info { snapshotLock.lock(); defer { snapshotLock.unlock() }; return snapshot }
     func stats() -> SNIOStats { var s = SNIOStats(); sn_io_read_stats(io, &s); return s }
 
     // MARK: Bring-up
@@ -210,7 +224,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     // MARK: Teardown
 
     private func fadeOut() {
-        guard procID != nil, info.state == .active else { return }
+        guard procID != nil, info.state == .active, !info.idle else { return }
         sn_kernel_set_gate(kernel, false)
         let deadline = Date().addingTimeInterval(0.12)
         usleep(5000)
@@ -219,7 +233,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     private func teardown() {
         generation += 1
         watchdog?.cancel(); watchdog = nil
-        deviceEvents.removeAll()
+        deviceEvents.removeAll(); playbackEvents.removeAll(); info.idle = false
         if let device, let procID { AudioDeviceStop(device.id, procID); AudioDeviceDestroyIOProcID(device.id, procID) }
         procID = nil
         device = nil                            // aggregate first, then the taps it references
@@ -277,18 +291,54 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     /// If callbacks stop arriving while the taps mute the originals, the user would hear nothing: rebuild.
     private func startWatchdog() {
-        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0
+        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date()
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1, repeating: 0.5)
         t.setEventHandler { [weak self] in
             guard let self, self.procID != nil else { return }
             sn_kernel_collect(self.kernel)
+            if self.info.idle { self.resumeIfPlaying(); return }
+            self.pauseIfQuiet()
+            guard !self.info.idle else { return }
             let now = sn_io_callback_count(self.io)
             self.stalledTicks = now == self.lastCallbacks ? self.stalledTicks + 1 : 0
             self.lastCallbacks = now
             if self.stalledTicks >= 3 { self.stalledTicks = 0; self.scheduleRestart("Audio stopped flowing", after: 0) }
         }
         t.resume(); watchdog = t
+    }
+
+    // MARK: Pausing while nothing plays
+
+    private static func anotherAppIsPlaying() -> Bool { AudioProcess.all().contains { $0.isPlaying && $0.pid != getpid() } }
+
+    private func pauseIfQuiet() {
+        let heard = sn_kernel_non_silent_frames(kernel)
+        if heard != lastHeard { lastHeard = heard; quietSince = Date(); return }
+        guard Date().timeIntervalSince(quietSince) > idleAfter else { return }
+        guard !Self.anotherAppIsPlaying(), let device, let procID else { quietSince = Date(); return }
+        AudioDeviceStop(device.id, procID)          // the taps stay; without I/O they mute nothing
+        info.idle = true; publish()
+        watchForPlayback()
+    }
+    /// Property notifications resume faster than the half-second timer, which remains as a safety net.
+    private func watchForPlayback() {
+        playbackEvents.removeAll()
+        playbackEvents.add(.system, kAudioHardwarePropertyProcessObjectList) { [weak self] in
+            guard let self, self.info.idle else { return }
+            self.resumeIfPlaying(); if self.info.idle { self.watchForPlayback() }
+        }
+        for p in AudioProcess.all() where p.pid != getpid() {
+            playbackEvents.add(AudioObject(id: p.object), kAudioProcessPropertyIsRunningOutput) { [weak self] in self?.resumeIfPlaying() }
+        }
+    }
+    private func resumeIfPlaying() {
+        guard info.idle, Self.anotherAppIsPlaying(), let device, let procID else { return }
+        playbackEvents.removeAll()
+        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date(); listeningSince = Date()
+        let status = AudioDeviceStart(device.id, procID)
+        guard status == noErr else { scheduleRestart("Resuming", after: 0); return }
+        info.idle = false; publish()
     }
 
     /// Test hook: simulates a dead I/O thread. The watchdog must notice and rebuild.

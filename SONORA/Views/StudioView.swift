@@ -38,8 +38,8 @@ private struct Sidebar: View {
             Spacer()
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Circle().fill(EngineText.color(model.engineInfo.state)).frame(width: 7, height: 7)
-                    Text(EngineText.title(model.engineInfo.state, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary).lineLimit(1)
+                    Circle().fill(EngineText.color(model.engineInfo.shown)).frame(width: 7, height: 7)
+                    Text(EngineText.title(model.engineInfo.shown, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary).lineLimit(1)
                     Spacer(minLength: 4)
                     Toggle("SONORA", isOn: $model.isOn).toggleStyle(LitSwitch()).controlSize(.mini)
                 }

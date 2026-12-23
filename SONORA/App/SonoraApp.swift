@@ -61,7 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { if !hasVisibleWindows { showMainWindow() }; return true }
-    func applicationWillTerminate(_: Notification) { if !Self.isTesting { model.shutdown() } }
+    func applicationWillTerminate(_: Notification) {
+        guard !Self.isTesting else { return }
+        // Core Audio's own cleanup at exit would wait behind an unanswered permission dialog. Everything is saved, and
+        // macOS removes the taps together with the process.
+        if !model.shutdown() { _exit(0) }
+    }
 
     @discardableResult func showMainWindow() -> NSWindow {
         let w = main ?? makeWindow("SONORA", CompactView.size, minimum: .init(width: CompactView.size.width, height: 660), autosave: "Main")
