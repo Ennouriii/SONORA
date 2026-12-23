@@ -179,7 +179,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         let hardware = AudioObject(id: output.id), route = usableRoute(output), frames = options.tuned[output.uid].map { min($0.frames * info.relief, 1024) } ?? options.bufferFrames, trusted = verified.contains(key(route, output))
         let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix ? nil : output.uid
         do {
-            let global = try ProcessTap(.everythingExcept([own] + plan.globalExclusions), mute: mute, name: "SONORA", deviceUID: tapped)
+            let global = try ProcessTap(plan.globalTarget(own: own), mute: mute, name: "SONORA", deviceUID: tapped)
             let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)", deviceUID: tapped) }
             let aggregate = try AggregateDevice(output: route == .split ? nil : output, taps: [global] + perApp, driftCompensation: route == .mix)
             setHardwareBuffer(hardware, route == .mix ? nil : frames)
@@ -303,8 +303,8 @@ final class SystemAudioEngine: @unchecked Sendable {
         guard new != old else { return }
         plan = new
         guard wanted, procID != nil else { return }
-        if new.sameShape(as: old), let own = AudioProcess.object(for: getpid()), let globalTap,
-           globalTap.update(target: .everythingExcept([own] + new.globalExclusions)),
+        if new.sameShape(as: old), (new.only == nil) == (old.only == nil), let own = AudioProcess.object(for: getpid()), let globalTap,
+           globalTap.update(target: new.globalTarget(own: own)),
            zip(appTaps, new.apps).allSatisfy({ $0.update(target: .only($1.processes)) }) { return }
         scheduleRestart("Updating the mixer", after: 0.05, quiet: true)
     }

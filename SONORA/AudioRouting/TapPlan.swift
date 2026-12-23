@@ -8,7 +8,9 @@ struct TapPlan: Equatable {
     struct App: Equatable { var key: String; var source: Int; var processes: [AudioObjectID] }
     var excluded: [AudioObjectID] = []          // never captured: macOS plays these natively
     var apps: [App] = []
+    var only: [AudioObjectID]?                  // capture nothing but these processes (latency test)
     var globalExclusions: [AudioObjectID] { Array(Set(excluded + apps.flatMap(\.processes))).sorted() }
+    func globalTarget(own: AudioObjectID) -> ProcessTap.Target { only.map { .only($0) } ?? .everythingExcept([own] + globalExclusions) }
     /// Plans with the same shape can be applied to running taps without rebuilding the device.
     func sameShape(as other: TapPlan) -> Bool { apps.map(\.key) == other.apps.map(\.key) && apps.map(\.source) == other.apps.map(\.source) }
 }

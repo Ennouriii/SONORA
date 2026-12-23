@@ -102,8 +102,7 @@ final class LatencyTest: @unchecked Sendable {
         guard let device = outputUID.flatMap(OutputDevice.find) ?? OutputDevice.systemDefault() else { throw SonoraError("No output device is available.") }
         let sound = try startPlayer(rate: device.sampleRate)
         // Everything else plays past SONORA meanwhile, so that it cannot disturb the comparison.
-        let others = AudioProcess.all().filter { $0.object != sound && $0.pid != getpid() }
-        let plan = TapPlan(excluded: others.map(\.object).sorted())
+        let plan = TapPlan(only: [sound]), otherSound = AudioProcess.all().contains { $0.object != sound && $0.pid != getpid() && $0.isPlaying }
         guard let own = AudioProcess.object(for: getpid()) else { throw SonoraError("SONORA is not registered with Core Audio yet.") }
         listener = try Listener([sound, own], on: device, seconds: longRun + 1)
 
@@ -120,7 +119,7 @@ final class LatencyTest: @unchecked Sendable {
             results.append(r)
             if r.isStable { best = r; break }
         }
-        return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: others.contains(where: \.isPlaying)))
+        return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: otherSound))
     }
 
     private func measure(_ setup: LatencySetup, _ plan: TapPlan, seconds: Double) throws -> LatencyResult {
