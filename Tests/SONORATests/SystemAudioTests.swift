@@ -7,23 +7,25 @@ import XCTest
 
 /// Listens to several processes at once through macOS audio taps, on one clock. Nothing has to be installed.
 private final class Listener {
-    private final class Store { var data: [[Float]]; var on = false; let lock = NSLock(); init(_ n: Int) { data = Array(repeating: [], count: n) } }
+    private final class Store { var data: [[Float]]; var on = false, block = 0; let lock = NSLock(); init(_ n: Int) { data = Array(repeating: [], count: n) } }
     private let taps: [ProcessTap], device: AggregateDevice, store: Store
     private var proc: AudioDeviceIOProcID?
     let rate: Double
+    var blocks: Int { store.block }
 
     convenience init(_ processes: [AudioObjectID]) throws { try self.init(groups: processes.map { [$0] }) }
     /// One track per group. `bound` taps the device's own stream instead of a mix that macOS makes.
-    init(groups processes: [[AudioObjectID]], bound: Bool = false) throws {
+    init(groups processes: [[AudioObjectID]], bound: Bool = false, everything: Bool = false) throws {
         let uid = bound ? OutputDevice.systemDefault()?.uid : nil
-        taps = try processes.map { try ProcessTap(.only($0), mute: .unmuted, name: "SONORA test listener", deviceUID: uid) }
+        taps = try processes.map { try ProcessTap(.only($0), mute: .unmuted, name: "SONORA test listener", deviceUID: uid) } + (everything ? [ProcessTap(.everythingExcept([]), mute: .unmuted, name: "SONORA test listener", deviceUID: uid)] : [])
         device = try AggregateDevice(output: try XCTUnwrap(OutputDevice.systemDefault()), taps: taps)
-        rate = device.sampleRate; store = Store(processes.count)
+        rate = device.sampleRate; store = Store(taps.count)
         let first = device.hardwareInputStreams, store = store
         XCTAssertEqual(AudioDeviceCreateIOProcIDWithBlock(&proc, device.id, nil) { _, input, _, _, _ in
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
             store.lock.lock(); defer { store.lock.unlock() }
             guard store.on else { return }
+            store.block = first < buffers.count ? Int(buffers[first].mDataByteSize) / 4 / max(1, Int(buffers[first].mNumberChannels)) : 0
             for t in store.data.indices where first + t < buffers.count {
                 let b = buffers[first + t], channels = max(1, Int(b.mNumberChannels)), n = Int(b.mDataByteSize) / 4 / channels
                 guard let p = b.mData?.assumingMemoryBound(to: Float.self) else { store.data[t].append(contentsOf: repeatElement(0, count: n)); continue }
@@ -200,15 +202,22 @@ final class SystemAudioTests: XCTestCase {
             }
             return "\(moves) moves, \(lost) of \(x.count / block) lost [\(events.joined(separator: " "))]"
         }
-        for (route, frames) in [(CaptureRoute.stream, 128), (.stream, 64), (.mix, 64), (.stream, 128)] {
-            startActive(.init(bufferFrames: frames, route: route)); let ears = try Listener(groups: [[a], [own()]], bound: true); listeners.append(ears)
+        var dumps = 0
+        for (route, frames) in [(CaptureRoute.stream, 64), (.stream, 64), (.stream, 64), (.stream, 64), (.stream, 64), (.stream, 128), (.stream, 128), (.stream, 128), (.split, 64), (.split, 64)] {
+            startActive(.init(bufferFrames: frames, route: route))
+            let ears = try Listener(groups: [[a], [own()]], bound: true), plain = try Listener(groups: [[own()]]), whole = try Listener(groups: [], bound: true, everything: true); listeners += [ears, plain, whole]
             let tape = Tape(), box = Unmanaged.passRetained(tape), ready = expectation(description: "insert")
             engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); guard t.on, t.n + Int(n) <= 48000 * 40 else { return }; (t.data + t.n).update(from: l!, count: Int(n)); t.n += Int(n) }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3); Thread.sleep(forTimeInterval: 0.5)
-            let before = engine.stats(), at = Int(Date().timeIntervalSince(began) * 48000); tape.on = true; let r = ears.record(18); tape.on = false; let after = engine.stats(); Thread.sleep(forTimeInterval: 0.1)
-            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); ears.stop(); engine.stopNow()
-            print("MEASURED probe \(route.rawValue) \(frames): jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns)")
-            print("MEASURED probe   engine receives: \(follow(Array(UnsafeBufferPointer(start: tape.data, count: tape.n)), at))")
-            print("MEASURED probe   player: \(follow(r[0], at))"); print("MEASURED probe   SONORA plays: \(follow(r[1], at))"); box.release()
+            let before = engine.stats(), at = Int(Date().timeIntervalSince(began) * 48000); tape.on = true; let r = Listener.record([ears, plain, whole], 6); tape.on = false; let after = engine.stats(); Thread.sleep(forTimeInterval: 0.1)
+            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); for l in [ears, plain, whole] { l.stop() }; engine.stopNow()
+            let received = Array(UnsafeBufferPointer(start: tape.data, count: tape.n)), out = follow(r[0][1], at), all = follow(r[2][0], at)
+            print("MEASURED probe \(route.rawValue) \(frames): jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), load \(after.peakLoad), listener blocks \(ears.blocks) | engine receives: \(follow(received, at)) | player: \(follow(r[0][0], at)) | SONORA, bound: \(out) | SONORA, plain: \(follow(r[1][0], at)) | device: \(all)")
+            if (out.contains("found") || all.contains("found")), dumps < 3 {
+                dumps += 1
+                let text = [received, r[0][0], r[0][1], r[1][0], r[2][0]].map { $0.dropFirst(48000).prefix(9000).map { String(Int($0 * 32768)) }.joined(separator: " ") }.joined(separator: "\n")
+                try? text.write(toFile: "/tmp/garbled-\(route.rawValue)-\(frames)-\(dumps).txt", atomically: true, encoding: .utf8)
+            }
+            box.release()
         }
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,

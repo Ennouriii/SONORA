@@ -23,5 +23,5 @@ if [[ -n "$DMG" ]]; then M=$(mktemp -d); hdiutil attach "$DMG" -nobrowse -readon
 T=(); for t in ${ONLY:-all}; do [[ $t == all ]] && T+=(-only-testing:SONORATests/SystemAudioTests) || T+=("-only-testing:SONORATests/SystemAudioTests/$t"); done
 TEST_RUNNER_SONORA_APP=/Applications/SONORA.app TEST_RUNNER_SONORA_PROBE="${PROBE:-0}" TEST_RUNNER_SONORA_E2E=1 xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd "${T[@]}" \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 180 || R=$?
-cp /tmp/window-sample.txt build/ci/window-sample.txt || true
+cp /tmp/window-sample.txt /tmp/garbled-*.txt build/ci/ 2>/dev/null || true
 exit ${R:-0}
