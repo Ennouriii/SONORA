@@ -113,7 +113,7 @@ final class ModelTests: XCTestCase {
     /// Capture and playback on two devices: the ring between them must neither lose nor repeat a sample, whatever the order of the callbacks.
     func testSplitRouteIsSampleExact() {
         for (capture, play) in [(128, 128), (512, 128), (100, 128), (32, 64)] {
-            let kernel = sn_kernel_create(), io = sn_io_create(kernel); defer { sn_io_destroy(io); sn_kernel_destroy(kernel) }
+            let kernel: OpaquePointer = sn_kernel_create(), io: OpaquePointer = sn_io_create(kernel); defer { sn_io_destroy(io); sn_kernel_destroy(kernel) }
             sn_kernel_prepare(kernel, 48000, 4096); var p = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); sn_kernel_set_params(kernel, &p); sn_kernel_set_gate(kernel, true); sn_kernel_snap(kernel)
             var layout = SNIOLayout(); layout.tapCount = 1; layout.outputChannel.1 = 1; sn_io_configure(io, layout, 48000)
             let x = noise(60000); var y: [Float] = [], sent = 0, random = SystemRandomNumberGenerator()
