@@ -35,7 +35,7 @@ final class ProcessTap {
         if t == target && m == mute { return true }
         switch t { case .everythingExcept(let p), .only(let p): description.processes = p }
         description.muteBehavior = m
-        let status = AudioObject(id: id).set(kAudioTapPropertyDescription, description)
+        let status = AudioObject(id: id).setObject(kAudioTapPropertyDescription, description)
         guard status == noErr else { Log.engine.error("tap update failed: \(status.fourCC, privacy: .public)"); return false }
         target = t; mute = m
         return true

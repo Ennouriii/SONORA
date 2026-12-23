@@ -125,8 +125,8 @@ final class PluginHost {
     private func rebuild(retire: Loaded? = nil) {
         let order = loaded.filter { $0.status == .ready }.map(\.id), rack = rack, engine = engine, retiredID = retire?.id, keepAlive = retire?.unit
         engine.perform { _ in
-            var nodes = order.compactMap { rack.nodes[$0] as OpaquePointer? }
-            let next = nodes.isEmpty ? nil : nodes.withUnsafeMutableBufferPointer { sn_plugin_chain_create(UnsafePointer($0.baseAddress!), Int32($0.count)) }
+            let nodes: [OpaquePointer?] = order.compactMap { rack.nodes[$0] }
+            let next = nodes.isEmpty ? nil : nodes.withUnsafeBufferPointer { sn_plugin_chain_create($0.baseAddress!, Int32($0.count)) }
             let previous = rack.chain
             rack.chain = next
             engine.setInsertLatency(rack.latency(order, bypassed: []))

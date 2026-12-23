@@ -44,6 +44,12 @@ struct AudioObject: Hashable {
         return withUnsafeBytes(of: value) { AudioObjectSetPropertyData(id, &a, 0, nil, UInt32($0.count), $0.baseAddress!) }
     }
 
+    /// Writes a property whose value is an object reference.
+    func setObject(_ selector: AudioObjectPropertySelector, _ object: AnyObject) -> OSStatus {
+        var a = Self.address(selector), reference = Unmanaged.passUnretained(object).toOpaque()
+        return withExtendedLifetime(object) { AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<UnsafeMutableRawPointer>.size), &reference) }
+    }
+
     /// Channel count per stream, in buffer-list order.
     func streamChannels(_ scope: AudioObjectPropertyScope) -> [Int] {
         var a = Self.address(kAudioDevicePropertyStreamConfiguration, scope), size: UInt32 = 0
