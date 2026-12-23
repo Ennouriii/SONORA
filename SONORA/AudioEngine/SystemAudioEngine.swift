@@ -244,15 +244,19 @@ final class SystemAudioEngine: @unchecked Sendable {
     private func key(_ route: CaptureRoute, _ d: OutputDevice) -> String { route == .mix ? "mix" : route.rawValue + "|" + d.uid }
     /// The short routes tap the output device itself, so other apps must be playing on that device, in its first two channels.
     private func usableRoute(_ d: OutputDevice) -> CaptureRoute {
-        let o = AudioObject(id: d.id), route = options.setup(for: d.uid).route
+        let route = options.setup(for: d.uid).route
         guard route != .mix else { info.routeProblem = nil; return .mix }
-        let why: String? = if let r = rejected[key(route, d)] { r }
-            else if d.isAggregate { "The output is an aggregate device." }
+        let why = rejected[key(route, d)] ?? Self.streamProblem(d)
+        info.routeProblem = why
+        return why == nil ? route : .mix
+    }
+    /// Why the sound of other apps cannot be taken from this device's own stream, or nil if it can.
+    static func streamProblem(_ d: OutputDevice) -> String? {
+        let o = AudioObject(id: d.id)
+        return if d.isAggregate { "The output is an aggregate device." }
             else if d.uid != OutputDevice.systemDefault()?.uid { "The output is not the macOS default output." }
             else if o.preferredStereo != (0, 1) || (o.streamChannels(kAudioObjectPropertyScopeOutput).first ?? 0) < 1 { "Left and right are not the device’s first two channels." }
             else { nil }
-        info.routeProblem = why
-        return why == nil ? route : .mix
     }
     private func reject(_ route: CaptureRoute, _ d: OutputDevice, _ why: String) {
         Log.engine.error("route \(route.rawValue, privacy: .public) is not usable on \(d.name, privacy: .public): \(why, privacy: .public)")
@@ -408,10 +412,12 @@ final class SystemAudioEngine: @unchecked Sendable {
     /// A buffer that ran well during the latency test can still be too small later, for example under heavy load.
     private func easeIfUnstable() {
         let now = Date(), total = sn_io_faults(io)
-        faults.append((now, total)); faults.removeAll { now.timeIntervalSince($0.at) > 10 }
-        guard let d = info.device, options.tuned[d.uid] != nil, info.bufferFrames < 1024, let first = faults.first, total &- first.total >= 6 else { return }
+        faults.append((now, total)); faults.removeAll { now.timeIntervalSince($0.at) > 60 }
+        guard let d = info.device, options.tuned[d.uid] != nil, info.bufferFrames < 1024, let first = faults.first, let recent = faults.first(where: { now.timeIntervalSince($0.at) <= 10 }) else { return }
+        // Many at once, or a few that keep coming back.
+        guard total &- recent.total >= 6 || total &- first.total >= 8 else { return }
         faults = []; info.relief *= 2
-        Log.engine.error("\(total &- first.total) dropouts within 10 s at \(self.info.bufferFrames) frames; using a larger buffer")
+        Log.engine.error("\(total &- first.total) dropouts within a minute at \(self.info.bufferFrames) frames; using a larger buffer")
         scheduleRestart("Using a larger buffer", after: 0, quiet: true)
     }
 
@@ -463,7 +469,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         let estimate = player.map { 2 * info.bufferFrames + device.object.safetyFrames(kAudioObjectPropertyScopeInput) + $0.device.safetyFrames(kAudioObjectPropertyScopeOutput) } ?? device.roundTripFrames
         let frames = (shownSpan > 0 ? Double(shownSpan) : Double(estimate)) + Double(sn_kernel_latency_frames(kernel))
         let tuned = options.tuned[d.uid].map { $0.route == info.route ? $0.unreportedMs : 0 } ?? 0
-        info.addedMs = (frames / info.sampleRate + insertLatency) * 1000 + tuned
+        info.addedMs = max((frames / info.sampleRate + insertLatency) * 1000 + tuned, 0)
         info.latencyMs = info.addedMs + Double(d.latencyFrames) / info.sampleRate * 1000
         publish()
     }

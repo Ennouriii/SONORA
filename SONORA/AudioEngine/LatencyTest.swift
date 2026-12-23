@@ -20,9 +20,11 @@ struct LatencyResult: Equatable, Sendable {
     var load = 0.0, peakLoad = 0.0
     var seconds = 0.0
     var hardware = ""
-    /// The audio comparison can be off by about a buffer, because macOS hands out the sound of an app in blocks. The
-    /// scheduled delay misses what happens before the capture. Neither may flatter the result, so the larger one counts.
-    var delayMs: Double { max(heardMs, scheduledMs) }
+    /// Whether the test listened to the device's own stream. That is exact to the frame. Otherwise macOS makes a mix for
+    /// each process in blocks of its own, the comparison can be off by some buffers, and the larger value counts.
+    var exact = false
+    var soundLost = false
+    var delayMs: Double { exact ? heardMs : max(heardMs, scheduledMs) }
     var isStable: Bool { problem == nil && compared > 0 && gaps == 0 && overruns == 0 && damaged == 0 && peakLoad < 0.9 && heardMax - heardMin < 1 }
 }
 
@@ -83,7 +85,7 @@ final class LatencyTest: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var player: Process?
-    private var listener: Listener?
+    private var soundFile: URL?
 
     init(engine: SystemAudioEngine, outputUID: String?, setups: [LatencySetup] = LatencyTest.setups, shortRun: Double = 3, longRun: Double = 12) {
         self.engine = engine; self.outputUID = outputUID; self.setups = setups; self.shortRun = shortRun; self.longRun = longRun
@@ -94,7 +96,7 @@ final class LatencyTest: @unchecked Sendable {
     /// The caller restores its own engine settings afterwards.
     func run(_ event: @escaping @Sendable (Event) -> Void) {
         let t = Thread { [self] in
-            defer { listener = nil; player?.terminate(); player = nil }
+            defer { player?.terminate(); player = nil; if let soundFile { try? FileManager.default.removeItem(at: soundFile) } }
             do { event(.finished(try measureAll { event(.progress($0, $1)) })) } catch { event(.failed(error.localizedDescription)) }
         }
         t.name = "SONORA latency test"; t.qualityOfService = .userInitiated; t.start()
@@ -105,36 +107,49 @@ final class LatencyTest: @unchecked Sendable {
     private func measureAll(_ progress: (Double, String) -> Void) throws -> Report {
         progress(0, "Preparing")
         guard let device = outputUID.flatMap(OutputDevice.find) ?? OutputDevice.systemDefault() else { throw SonoraError("No output device is available.") }
-        let sound = try startPlayer(rate: device.sampleRate)
+        var sound = try startPlayer(rate: device.sampleRate)
         // Everything else plays past SONORA meanwhile, so that it cannot disturb the comparison.
-        let plan = TapPlan(only: [sound]), otherSound = AudioProcess.all().contains { $0.object != sound && $0.pid != getpid() && $0.isPlaying }
+        let otherSound = AudioProcess.all().contains { $0.object != sound && $0.pid != getpid() && $0.isPlaying }
         guard let own = AudioProcess.object(for: getpid()) else { throw SonoraError("SONORA is not registered with Core Audio yet.") }
-        listener = try Listener([sound, own], on: device, seconds: longRun + 1)
+        var exact = SystemAudioEngine.streamProblem(device) == nil
+
+        /// Something else on the Mac can disturb one run, so a setup with one or two faults gets a second one.
+        func attempt(_ s: LatencySetup, _ seconds: Double) throws -> [LatencyResult] {
+            var tries = [try measure(s, sound, own, device, exact: exact, seconds: seconds)]
+            if tries[0].soundLost {
+                sound = try startPlayer(rate: device.sampleRate)
+                tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds))
+                if tries[1].soundLost, exact { exact = false; tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds)) }
+            } else if tries[0].problem == nil, !tries[0].isStable, tries[0].gaps + tries[0].overruns <= 2 {
+                tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds))
+            }
+            return tries
+        }
 
         var results: [LatencyResult] = []
         for (i, s) in setups.enumerated() {
             progress(Double(i) / Double(setups.count + 2), "\(s.route.title), \(s.frames) frames")
-            let r = try measure(s, plan, seconds: shortRun)
+            let tries = try attempt(s, shortRun), r = tries[tries.count - 1]
             // The standard route comes first. If nothing at all can start, the other routes cannot either.
             if i == 0, r.usedFrames == 0, engine.currentInfo().state != .active { throw SonoraError("macOS has not let SONORA listen yet. If it is asking for permission, choose Allow. Otherwise allow SONORA under System Settings → Privacy & Security → Screen & System Audio Recording. Then measure again.") }
-            results.append(r)
+            results += tries
         }
         // The fastest clean one has to stay clean for longer. If it does not, the next one gets its chance.
         var best: LatencyResult?
-        for candidate in results.filter(\.isStable).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(4) {
+        for candidate in results.filter(\.isStable).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(5) {
             progress(Double(setups.count) / Double(setups.count + 2), "Checking \(candidate.setup.route.title.lowercased()), \(candidate.setup.frames) frames for longer")
-            let r = try measure(candidate.setup, plan, seconds: longRun)
+            let r = try measure(candidate.setup, sound, own, device, exact: exact, seconds: longRun)
             results.append(r)
             if r.isStable { best = r; break }
         }
         return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: otherSound))
     }
 
-    private func measure(_ setup: LatencySetup, _ plan: TapPlan, seconds: Double) throws -> LatencyResult {
+    private func measure(_ setup: LatencySetup, _ sound: AudioObjectID, _ own: AudioObjectID, _ device: OutputDevice, exact: Bool, seconds: Double) throws -> LatencyResult {
         guard !isCancelled else { throw SonoraError("The measurement was stopped.") }
         var r = LatencyResult(setup: setup)
         let before = engine.currentInfo().builds
-        engine.start(.init(outputUID: outputUID, bufferFrames: setup.frames, route: setup.route), plan: plan)
+        engine.start(.init(outputUID: outputUID, bufferFrames: setup.frames, route: setup.route), plan: TapPlan(only: [sound]))
         let end = Date().addingTimeInterval(12)
         func ready() -> Bool { let i = engine.currentInfo(); return i.builds > before && i.state == .active }
         while !ready(), Date() < end, !isCancelled { Thread.sleep(forTimeInterval: 0.02) }
@@ -146,8 +161,12 @@ final class LatencyTest: @unchecked Sendable {
         guard info.route == setup.route else { r.problem = info.routeProblem ?? "not possible on this device"; return r }
         r.usedFrames = info.bufferFrames
         Thread.sleep(forTimeInterval: 1)                            // the fade-in, and the clocks, settle
-        guard let listener else { return r }
-        let start = engine.stats(), rebuilds = engine.currentInfo().builds
+        // A new one each time: a listener that lives through a change of buffer size drifts, or hears nothing any more.
+        let listener: Listener
+        if exact, let l = try? Listener([sound, own], on: device, stream: true, seconds: seconds + 1) { listener = l; r.exact = true }
+        else { listener = try Listener([sound, own], on: device, stream: false, seconds: seconds + 1) }
+        Thread.sleep(forTimeInterval: 0.2)
+        let received = sn_kernel_non_silent_frames(engine.kernel), start = engine.stats(), rebuilds = engine.currentInfo().builds
         let (original, played) = listener.record(seconds)
         let stats = engine.stats(), rate = listener.rate
         r.seconds = Double(original.count) / rate
@@ -159,7 +178,10 @@ final class LatencyTest: @unchecked Sendable {
         let c = DelayAnalysis.compare(original: original, played: played, limit: Int(rate * 0.25))
         let delays = c.delays.sorted().map { Double($0) / rate * 1000 }
         r.damaged = c.damaged; r.compared = c.compared
-        if delays.isEmpty { r.problem = original.contains { $0 != 0 } ? "SONORA’s output did not match the test sound" : "the test sound was not heard" }
+        if !original.contains(where: { $0 != 0 }) {
+            r.soundLost = true
+            r.problem = "the test sound was not heard (player \(player?.isRunning == true ? "running" : "stopped"), SONORA received \(sn_kernel_non_silent_frames(engine.kernel) - received) frames)"
+        } else if delays.isEmpty { r.problem = played.contains { $0 != 0 } ? "SONORA’s output did not match the test sound" : "SONORA’s output was silent" }
         else { r.heardMs = delays[delays.count / 2]; r.heardMin = delays[0]; r.heardMax = delays[delays.count - 1] }
         if engine.currentInfo().builds != rebuilds { r.problem = "had to reconnect during the measurement" }
         let answered = DispatchSemaphore(value: 0), box = Box()
@@ -171,9 +193,12 @@ final class LatencyTest: @unchecked Sendable {
 
     /// Soft, low-passed noise: no part of it repeats, so its delay is unambiguous.
     private func startPlayer(rate: Double) throws -> AudioObjectID {
+        player?.terminate()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sonora-latency-test.wav")
-        let seconds = Double(setups.count) * (shortRun + 6) + 4 * (longRun + 6) + 20
-        try Self.noise(seconds: Int(seconds), rate: Int(rate)).write(to: url)
+        if soundFile == nil {
+            let seconds = Double(setups.count) * (shortRun + 5) * 1.5 + 5 * (longRun + 5) + 20
+            try Self.noise(seconds: Int(seconds), rate: Int(rate)).write(to: url); soundFile = url
+        }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); p.arguments = [url.path]
         try p.run(); player = p
@@ -207,8 +232,8 @@ final class LatencyTest: @unchecked Sendable {
         private var proc: AudioDeviceIOProcID?
         let rate: Double
 
-        init(_ processes: [AudioObjectID], on output: OutputDevice, seconds: Double) throws {
-            taps = try processes.map { try ProcessTap(.only([$0]), mute: .unmuted, name: "SONORA latency test") }
+        init(_ processes: [AudioObjectID], on output: OutputDevice, stream: Bool, seconds: Double) throws {
+            taps = try processes.map { try ProcessTap(.only([$0]), mute: .unmuted, name: "SONORA latency test", deviceUID: stream ? output.uid : nil) }
             device = try AggregateDevice(output: output, taps: taps)
             rate = device.sampleRate
             recorder = sn_recorder_create(Int32(device.hardwareInputStreams), Int32(processes.count), Int32(rate * seconds))
@@ -241,12 +266,12 @@ final class LatencyTest: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         var lines = ["SONORA latency report", "Version \(version) · \(Date().formatted(date: .abbreviated, time: .shortened))", "Mac \(sysctl("hw.model")), \(sysctl("machdep.cpu.brand_string")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                      "Output \(d.name) (\(d.transport.name)), \(f(d.sampleRate / 1000)) kHz, reported device latency \(d.latencyFrames) frames", "Other apps were playing sound: \(otherSound ? "yes" : "no")", "",
-                     "Heard: delay SONORA adds, measured in the audio. Planned: the same delay according to macOS. Heard can be off by about one buffer, so the larger of the two counts. Damaged: pieces of 64 frames that differ from the original.", ""]
+                     "Heard: delay SONORA adds, measured in the audio\(results.contains { $0.usedFrames > 0 && !$0.exact } ? ". Rows marked ~ can be off by some buffers, so the larger of heard and planned counts" : ", exact to the frame"). Planned: the same delay according to macOS. Damaged: pieces of 64 frames that differ from the original.", ""]
         lines.append([pad("Route", 9), pad("Buffer", 12), pad("Heard ms", 22), pad("Planned ms", 12), pad("Span frames", 16), pad("Gaps", 6), pad("Late", 6), pad("Damaged", 14), pad("Load avg/peak", 16), "Result"].joined())
         for r in results {
             var row = pad(r.setup.route.rawValue, 9) + pad(r.usedFrames == 0 || r.usedFrames == r.setup.frames ? "\(r.setup.frames)" : "\(r.setup.frames) → \(r.usedFrames)", 12)
             if r.usedFrames > 0 {
-                row += pad("\(f(r.heardMs)) (\(f(r.heardMin))–\(f(r.heardMax)))", 22) + pad(f(r.scheduledMs), 12) + pad("\(f(r.spanMin, 0))–\(f(r.spanMax, 0))", 16)
+                row += pad("\(r.exact ? "" : "~")\(f(r.heardMs)) (\(f(r.heardMin))–\(f(r.heardMax)))", 22) + pad(f(r.scheduledMs), 12) + pad("\(f(r.spanMin, 0))–\(f(r.spanMax, 0))", 16)
                 row += pad("\(r.gaps)", 6) + pad("\(r.overruns)", 6) + pad("\(r.damaged) of \(r.compared)", 14) + pad("\(f(r.load * 100)) / \(f(r.peakLoad * 100)) %", 16)
             }
             lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")))

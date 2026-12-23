@@ -47,7 +47,7 @@ enum CaptureRoute: String, Codable, CaseIterable, Hashable {
 struct LatencySetup: Codable, Hashable {
     var route: CaptureRoute
     var frames: Int
-    var unreportedMs = 0.0                      // delay found in the audio beyond what macOS reports for this route
+    var unreportedMs = 0.0                      // delay measured in the audio, minus what macOS reports for this route
 }
 
 struct AppSettings: Codable, Hashable {

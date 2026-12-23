@@ -341,7 +341,7 @@ final class AppModel {
     /// Uses the fastest clean setup on the device it was measured on.
     func useMeasuredSetup() {
         guard let r = latency.report, let best = r.best else { return }
-        var setup = best.setup; setup.unreportedMs = max(best.heardMs - best.scheduledMs, 0)
+        var setup = best.setup; setup.unreportedMs = best.delayMs - best.scheduledMs
         var s = settings; s.latencySetups[r.deviceUID] = setup; s.lowCPU = false; settings = s
     }
     func forgetMeasuredSetup(_ uid: String) { settings.latencySetups[uid] = nil }

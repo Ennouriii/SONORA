@@ -153,7 +153,14 @@ jobs:
         timeout-minutes: 8
         run: |
           set -o pipefail
-          PROBE=1 ONLY=/testI_Probe scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
+          ONLY="testG_LatencyTest testH_DirectRouteOverTime" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
+
+      - name: The app itself
+        timeout-minutes: 8
+        if: always()
+        run: |
+          swiftc -O scripts/ci-allow.swift -o /tmp/ci-allow
+          mkdir -p "$OUT/shots"; scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
       - name: Publish report
         if: always()
