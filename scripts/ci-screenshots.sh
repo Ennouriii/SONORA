@@ -13,7 +13,11 @@ for i in range(rate * 60):
 f = wave.open("/tmp/program.wav", "wb"); f.setnchannels(2); f.setsampwidth(2); f.setframerate(rate); f.writeframes(out.tobytes())
 PY
 (for _ in 1 2 3 4 5; do afplay /tmp/program.wav; done) & PLAYER=$!; trap 'kill $PLAYER 2>/dev/null; killall afplay 2>/dev/null' EXIT
-open -n --stdout /tmp/shots.txt --env SONORA_SNAPSHOTS="$1" --env SONORA_DATA_DIR="$(mktemp -d)" build/dd/Build/Products/Debug/SONORA.app; sleep 6; screencapture -x "$1/desktop.png"
+APP=build/dd/Build/Products/Debug/SONORA.app; DATA=$(mktemp -d)
+# macOS 26 ignores the permission granted to the app by ci-audio.sh. Started from this shell, it uses the shell's.
+if [[ $(sw_vers -productVersion) == 26.* ]]; then SONORA_SNAPSHOTS="$1" SONORA_DATA_DIR="$DATA" "$APP/Contents/MacOS/SONORA" >/tmp/shots.txt 2>/dev/null &
+else open -n --stdout /tmp/shots.txt --env SONORA_SNAPSHOTS="$1" --env SONORA_DATA_DIR="$DATA" "$APP"; fi
+sleep 6; screencapture -x "$1/desktop.png"
 PID=$(pgrep -x SONORA | head -1); [[ -n "$PID" ]] || { echo "app did not start"; exit 0; }
 for _ in $(seq 270); do kill -0 $PID 2>/dev/null || break; sleep 1; done
 if kill -0 $PID 2>/dev/null; then echo "still running after 270 s"; sample $PID 2 -mayDie | head -60; kill -9 $PID; fi

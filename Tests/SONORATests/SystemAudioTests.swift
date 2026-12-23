@@ -169,6 +169,15 @@ final class SystemAudioTests: XCTestCase {
             ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
         }
     }
+    /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this reports and tolerates a few.
+    func testH_DirectRouteOverTime() throws {
+        let hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 90, rate: 48000).write(to: hiss); let a = try play(hiss); apply()
+        for frames in [128, 64] {
+            startActive(.init(bufferFrames: frames, route: .stream)); let ears = try listen([a, own()]); Thread.sleep(forTimeInterval: 1); let before = engine.stats(), r = ears.record(25), after = engine.stats(), c = DelayAnalysis.compare(original: r[0], played: r[1], limit: 12000)
+            print("MEASURED direct route, \(frames) frames, 25 s: planned \(String(format: "%.1f", engine.currentInfo().addedMs)) ms, damaged \(c.damaged) of \(c.compared), timestamp jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), load \(String(format: "%.1f", after.load * 100)) %, delays \(Set(c.delays).sorted())")
+            XCTAssertLessThan(Double(c.damaged), Double(c.compared) * 0.01); ears.stop(); engine.stopNow()
+        }
+    }
     /// The test that users run themselves, shortened. Its result here says nothing about a real Mac's sound hardware.
     func testG_LatencyTest() throws {
         let done = expectation(description: "finished"), box = Outcome()

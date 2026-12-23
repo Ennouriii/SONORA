@@ -4,9 +4,17 @@ import SwiftUI
 struct CompactView: View {
     @Environment(AppModel.self) private var model
     let openStudio: (AppSection) -> Void
-    static let size = CGSize(width: 520, height: 756), minimum = CGSize(width: 520, height: 704)
+    static let size = CGSize(width: 520, height: 756), minimum = CGSize(width: 520, height: 610)
+    /// On a small screen there is no room for the graph. The controls, Emergency Bypass above all, come first.
+    private static let graphNeeds: CGFloat = 676
 
     var body: some View {
+        GeometryReader { g in content(showsGraph: g.size.height >= Self.graphNeeds) }.ignoresSafeArea(edges: .top)
+            .background(Theme.background).foregroundStyle(Theme.text).tint(Theme.accent)
+            .alert(model.message?.title ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } }), presenting: model.message) { _ in Button("OK") {} } message: { Text($0.body) }
+    }
+
+    private func content(showsGraph: Bool) -> some View {
         VStack(spacing: 0) {
             titleBar
             rule
@@ -18,15 +26,12 @@ struct CompactView: View {
                 HeadphoneBar(openStudio: openStudio)
                 preamp
                 // In a low window the graph gives up height first, then the faders reach their minimum.
-                ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(minHeight: 78, maxHeight: 118).clipShape(RoundedRectangle(cornerRadius: 5))
+                if showsGraph { ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(minHeight: 50, maxHeight: 118).clipShape(RoundedRectangle(cornerRadius: 5)) }
                 FaderBank().layoutPriority(-1)
             }.padding(.horizontal, 14).padding(.vertical, 11).frame(maxHeight: .infinity)
             rule
             OutputBar()
         }
-        .background(Theme.background).foregroundStyle(Theme.text).tint(Theme.accent)
-        .frame(minWidth: Self.minimum.width, minHeight: Self.minimum.height).ignoresSafeArea(edges: .top)
-        .alert(model.message?.title ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } }), presenting: model.message) { _ in Button("OK") {} } message: { Text($0.body) }
     }
 
     private var rule: some View { Rectangle().fill(Theme.well).frame(height: 1) }

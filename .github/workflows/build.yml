@@ -55,7 +55,7 @@ jobs:
           scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
 
       - name: System audio tests
-        timeout-minutes: 11
+        timeout-minutes: 13
         if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
         run: |
           set -o pipefail
@@ -107,7 +107,7 @@ jobs:
           xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
 
       - name: System audio tests
-        timeout-minutes: 11
+        timeout-minutes: 13
         run: |
           set -o pipefail
           scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
@@ -117,7 +117,8 @@ jobs:
         if: always()
         run: |
           mkdir -p "$OUT/shots"
-          open -n --env SONORA_DATA_DIR="$(mktemp -d)" /Applications/SONORA.app; sleep 8; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
+          SONORA_DATA_DIR="$(mktemp -d)" /Applications/SONORA.app/Contents/MacOS/SONORA >/dev/null 2>&1 &
+          say -o /tmp/say.aiff "one two three four five six seven eight nine ten one two three four five six seven eight nine ten" && (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SONORA; sleep 1
           scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
       - name: Publish report

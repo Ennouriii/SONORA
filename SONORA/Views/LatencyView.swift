@@ -8,7 +8,7 @@ struct LatencyView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Measure Latency").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
-            Text("SONORA tries \(LatencyTest.setups.count) ways to route sound to the current output and measures each one with a quiet hiss. This takes about two minutes. Your EQ and effects pause, and other apps play directly meanwhile.")
+            Text("SONORA tries \(LatencyTest.setups.count) ways to route sound to the current output and measures each one with a quiet hiss. This takes one to two minutes. Your EQ and effects pause, and other apps play directly meanwhile.")
                 .font(.label).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             if let p = model.latency.progress { progress(p) }
             if let why = model.latency.problem { Label(why, systemImage: "exclamationmark.triangle").font(.label).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
@@ -28,7 +28,7 @@ struct LatencyView: View {
 
     private func results(_ r: LatencyTest.Report) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(r.best.map { "Fastest clean setup on \(r.deviceName): \(Self.ms($0.heardMs)) added" } ?? "No setup ran cleanly on \(r.deviceName).").font(.panelTitle).foregroundStyle(Theme.text)
+            Text(r.best.map { "Fastest clean setup on \(r.deviceName): \(Self.ms($0.delayMs)) added" } ?? "No setup ran cleanly on \(r.deviceName).").font(.panelTitle).foregroundStyle(Theme.text)
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
                 GridRow { Text("Route"); Text("Buffer"); Text("Added delay"); Text("Result") }.font(.caption11).foregroundStyle(Theme.tertiary)
                 ForEach(Array(r.results.enumerated()), id: \.offset) { _, x in row(x, isBest: x == r.best) }
@@ -39,7 +39,7 @@ struct LatencyView: View {
         GridRow {
             Text(x.setup.route.title).fixedSize()
             Text("\(x.usedFrames > 0 ? x.usedFrames : x.setup.frames)")
-            Text(x.problem == nil ? Self.ms(x.heardMs) : "–")
+            Text(x.problem == nil ? Self.ms(x.delayMs) : "–")
             Text(x.problem ?? (x.isStable ? "Clean for \(Int(x.seconds.rounded())) s" : "Dropouts")).fixedSize(horizontal: false, vertical: true)
         }.font(.readout).foregroundStyle(isBest ? Theme.accent : x.isStable ? Theme.text : Theme.tertiary)
     }
@@ -53,7 +53,7 @@ struct LatencyView: View {
                 Button("Close") { dismiss() }.buttonStyle(QuietButton())
                 Button(model.latency.report == nil ? "Start" : "Measure Again") { model.measureLatency() }.buttonStyle(QuietButton(prominent: model.latency.report?.best == nil))
                 if let best = model.latency.report?.best {
-                    Button("Use \(Self.ms(best.heardMs)) Setup") { model.useMeasuredSetup(); dismiss() }.buttonStyle(QuietButton(prominent: true)).help(model.settings.lowCPU ? "Also turns Low CPU mode off" : "")
+                    Button("Use \(Self.ms(best.delayMs)) Setup") { model.useMeasuredSetup(); dismiss() }.buttonStyle(QuietButton(prominent: true)).help(model.settings.lowCPU ? "Also turns Low CPU mode off" : "")
                 }
             }
         }

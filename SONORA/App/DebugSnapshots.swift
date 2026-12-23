@@ -22,7 +22,7 @@ import SwiftUI
             // The whole latency test, started as the button does.
             model.measureLatency(); let began = Date()
             while model.isMeasuring, Date().timeIntervalSince(began) < 170 { await wait(0.5) }
-            print("MEASURED latency test in the app: \(Int(Date().timeIntervalSince(began))) s, best \(model.latency.report?.best.map { "\($0.setup.route.rawValue) \($0.setup.frames), \(String(format: "%.1f", $0.heardMs)) ms" } ?? "none"), problem \(model.latency.problem ?? "none")")
+            print("MEASURED latency test in the app: \(Int(Date().timeIntervalSince(began))) s, best \(model.latency.report?.best.map { "\($0.setup.route.rawValue) \($0.setup.frames), \(String(format: "%.1f", $0.delayMs)) ms" } ?? "none"), problem \(model.latency.problem ?? "none")")
             let sheet = NSHostingView(rootView: AnyView(LatencyView().environment(model))); sheet.frame.size = sheet.fittingSize
             w.setContentSize(sheet.frame.size); w.contentView = sheet; w.orderFront(nil); await wait(1); save(w, folder, "latency"); w.orderOut(nil)
             model.useMeasuredSetup(); let settings = delegate.showStudio(.settings); await wait(3); save(settings, folder, "settings-tuned")

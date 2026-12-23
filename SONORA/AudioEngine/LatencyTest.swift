@@ -20,6 +20,9 @@ struct LatencyResult: Equatable, Sendable {
     var load = 0.0, peakLoad = 0.0
     var seconds = 0.0
     var hardware = ""
+    /// The audio comparison can be off by about a buffer, because macOS hands out the sound of an app in blocks. The
+    /// scheduled delay misses what happens before the capture. Neither may flatter the result, so the larger one counts.
+    var delayMs: Double { max(heardMs, scheduledMs) }
     var isStable: Bool { problem == nil && compared > 0 && gaps == 0 && overruns == 0 && damaged == 0 && peakLoad < 0.9 && heardMax - heardMin < 1 }
 }
 
@@ -113,7 +116,7 @@ final class LatencyTest: @unchecked Sendable {
         }
         // The fastest clean one has to stay clean for longer. If it does not, the next one gets its chance.
         var best: LatencyResult?
-        for candidate in results.filter(\.isStable).sorted(by: { ($0.heardMs, $0.setup.route == .mix ? 0 : 1) < ($1.heardMs, $1.setup.route == .mix ? 0 : 1) }).prefix(4) {
+        for candidate in results.filter(\.isStable).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(4) {
             progress(Double(setups.count) / Double(setups.count + 2), "Checking \(candidate.setup.route.title.lowercased()), \(candidate.setup.frames) frames for longer")
             let r = try measure(candidate.setup, plan, seconds: longRun)
             results.append(r)
@@ -233,7 +236,7 @@ final class LatencyTest: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         var lines = ["SONORA latency report", "Version \(version) · \(Date().formatted(date: .abbreviated, time: .shortened))", "Mac \(sysctl("hw.model")), \(sysctl("machdep.cpu.brand_string")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                      "Output \(d.name) (\(d.transport.name)), \(f(d.sampleRate / 1000)) kHz, reported device latency \(d.latencyFrames) frames", "Other apps were playing sound: \(otherSound ? "yes" : "no")", "",
-                     "Heard: delay SONORA adds, measured in the audio. Planned: the same delay according to macOS. Damaged: pieces of 64 frames that differ from the original.", ""]
+                     "Heard: delay SONORA adds, measured in the audio. Planned: the same delay according to macOS. The larger of the two counts. Damaged: pieces of 64 frames that differ from the original.", ""]
         lines.append([pad("Route", 9), pad("Buffer", 12), pad("Heard ms", 22), pad("Planned ms", 12), pad("Span frames", 16), pad("Gaps", 6), pad("Late", 6), pad("Damaged", 14), pad("Load avg/peak", 16), "Result"].joined())
         for r in results {
             var row = pad(r.setup.route.rawValue, 9) + pad(r.usedFrames == 0 || r.usedFrames == r.setup.frames ? "\(r.setup.frames)" : "\(r.setup.frames) → \(r.usedFrames)", 12)
@@ -243,7 +246,7 @@ final class LatencyTest: @unchecked Sendable {
             }
             lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")))
         }
-        lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.heardMs)) ms added by SONORA" } ?? "No setup ran cleanly.", "", "Values reported by macOS, in frames"]
+        lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.delayMs)) ms added by SONORA" } ?? "No setup ran cleanly.", "", "Values reported by macOS, in frames"]
         lines += results.filter { !$0.hardware.isEmpty }.map { "\($0.setup.route.rawValue) \($0.setup.frames): \($0.hardware)" }
         return lines.joined(separator: "\n") + "\n"
     }
