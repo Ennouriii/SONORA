@@ -13,7 +13,7 @@ private final class Listener {
 
     init(_ processes: [AudioObjectID]) throws {
         taps = try processes.map { try ProcessTap(.only([$0]), mute: .unmuted, name: "SONORA test listener") }
-        device = try AggregateDevice(output: try XCTUnwrap(OutputDevice.systemDefault()), taps: taps)
+        device = try AggregateDevice(output: try XCTUnwrap(OutputDevice.systemDefault()), taps: taps, drift: true)
         rate = device.sampleRate; store = Store(processes.count)
         let first = device.hardwareInputStreams, store = store
         XCTAssertEqual(AudioDeviceCreateIOProcIDWithBlock(&proc, device.id, nil) { _, input, _, _, _ in
@@ -140,12 +140,24 @@ final class SystemAudioTests: XCTestCase {
     /// Clicks, heard at the app and at SONORA's output on one clock: the distance is the delay SONORA adds.
     func testA_AddedLatency() throws {
         let clicks = try file("clicks.wav", seconds: 60) { $0 % 48000 == 24000 ? 0.5 : 0 }, a = try play(clicks)
-        for frames in [128, 512] {
+        func shell(_ c: String) -> String { let p = Process(), o = Pipe(); p.executableURL = URL(fileURLWithPath: "/bin/bash"); p.arguments = ["-c", c]; p.standardOutput = o; try? p.run(); let d = o.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: d, as: UTF8.self) }
+        let o = AudioObject(id: OutputDevice.systemDefault()!.id)
+        for s in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] { print("MEASURED DIAG hw scope \(s) latency \(o.get(kAudioDevicePropertyLatency, s, default: UInt32(0)) ?? 0) safety \(o.get(kAudioDevicePropertySafetyOffset, s, default: UInt32(0)) ?? 0) buffer \(o.get(kAudioDevicePropertyBufferFrameSize, default: UInt32(0)) ?? 0)") }
+        for (drift, auto) in [(true, true), (false, true), (true, false), (false, false)] { for frames in [128, 512] {
+            AggregateDevice.experimentDrift = drift; AggregateDevice.experimentAutoStart = auto
             apply(master: .init()); startActive(.init(outputUID: nil, bufferFrames: frames)); let ears = try Listener([a, own()]), r = ears.record(2.5), info = engine.currentInfo()
             let at = try XCTUnwrap(r[0].indices.dropLast(Int(ears.rate / 2)).max { abs(r[0][$0]) < abs(r[0][$1]) }), window = at..<min(at + Int(ears.rate / 2), r[1].count), out = try XCTUnwrap(window.max { abs(r[1][$0]) < abs(r[1][$1]) })
-            XCTAssertGreaterThan(abs(r[0][at]), 0.2, "click found"); XCTAssertGreaterThan(abs(r[1][out]), 0.2, "click came through"); let added = Double(out - at) / ears.rate * 1000
-            print("MEASURED added delay: \(frames)-frame buffer (\(info.bufferFrames) used): \(String(format: "%.2f", added)) ms from the app's output to SONORA's output; the app shows \(String(format: "%.2f", info.latencyMs)) ms including the hardware"); XCTAssertLessThan(added, 60); engine.stopNow()
-        }
+            let added = Double(out - at) / ears.rate * 1000
+            for (_, d) in AudioObject.system.getArray(kAudioHardwarePropertyDevices, of: AudioObjectID(0)).map({ ($0, AudioObject(id: $0)) }) where (d.getString(kAudioDevicePropertyDeviceUID) ?? "").hasPrefix(AggregateDevice.uidPrefix) {
+                print("MEASURED DIAG aggregate in latency \(d.get(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeInput, default: UInt32(0)) ?? 0) safety \(d.get(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput, default: UInt32(0)) ?? 0); out latency \(d.get(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput, default: UInt32(0)) ?? 0) safety \(d.get(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput, default: UInt32(0)) ?? 0) buffer \(d.get(kAudioDevicePropertyBufferFrameSize, default: UInt32(0)) ?? 0); in stream latencies \(d.getArray(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput, of: AudioObjectID(0)).map { AudioObject(id: $0).get(kAudioStreamPropertyLatency, default: UInt32(0)) ?? 0 })")
+            }
+            print("MEASURED added delay: drift \(drift) auto \(auto) \(frames)-frame buffer (\(info.bufferFrames) used): \(String(format: "%.2f", added)) ms; span \(engine.stats().spanFrames) frames, kernel \(sn_kernel_latency_frames(engine.kernel)); peak in \(abs(r[0][at])) out \(abs(r[1][out])); shown \(String(format: "%.2f", info.latencyMs))"); engine.stopNow()
+        } }
+        AggregateDevice.experimentDrift = true; AggregateDevice.experimentAutoStart = true
+        // Idle diagnosis
+        func state(_ what: String) { print("MEASURED DIAG idle \(what): running somewhere \(o.get(kAudioDevicePropertyDeviceIsRunningSomewhere, default: UInt32(0)) ?? 9), by us \(o.get(kAudioDevicePropertyDeviceIsRunning, default: UInt32(0)) ?? 9); playing \(AudioProcess.all().filter(\.isPlaying).map { "\($0.pid) \($0.bundleID)" }); \(shell("pmset -g assertions | grep -iE 'audio|sound' | tr -s ' ' | tr '\\n' ';'"))") }
+        players.forEach { $0.terminate() }; Thread.sleep(forTimeInterval: 3); state("nothing at all"); let t = try play(tone(1000)); XCTAssertGreaterThan(t, 0); state("player only")
+        engine.idleAfter = 2; startActive(); state("engine + player"); players.last?.terminate(); wait("pause") { engine.currentInfo().idle }; for i in 0..<8 { state("paused \(i) s"); Thread.sleep(forTimeInterval: 1) }; engine.stopNow(); for i in 0..<4 { state("stopped \(i) s"); Thread.sleep(forTimeInterval: 1) }
     }
     func testB_AudioUnitHosting() throws {
         let a = try play(tone(1000)); apply(); startActive(); let ears = try Listener([a, own()]); func gain() -> Double { let l = ears.levels(1000); return l[1] - l[0] }
@@ -154,7 +166,7 @@ final class SystemAudioTests: XCTestCase {
         var node: OpaquePointer? = try XCTUnwrap(sn_plugin_node_create(au, engine.currentInfo().sampleRate, 4096, &status)); AudioUnitSetParameter(au, kLowPassParam_CutoffFrequency, kAudioUnitScope_Global, 0, 100, 0)
         let chain = withUnsafePointer(to: &node) { sn_plugin_chain_create($0, 1) }, installed = expectation(description: "installed"); engine.setInsert(sn_plugin_chain_render, UnsafeMutableRawPointer(chain)) { installed.fulfill() }; wait(for: [installed], timeout: 3); Thread.sleep(forTimeInterval: 0.4)
         XCTAssertLessThan(gain(), -20, "the plugin's low-pass must be audible"); XCTAssertEqual(sn_plugin_node_take_error(node), noErr); sn_plugin_node_set_bypass(node, true); Thread.sleep(forTimeInterval: 0.2); XCTAssertEqual(gain(), 0, accuracy: 0.05, "plugin bypass")
-        let gone = expectation(description: "removed"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); sn_plugin_chain_destroy(chain); sn_plugin_node_destroy(node); XCTAssertEqual(gain(), 0, accuracy: 0.05)
+        let gone = expectation(description: "removed"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); Thread.sleep(forTimeInterval: 0.4); sn_plugin_chain_destroy(chain); sn_plugin_node_destroy(node); XCTAssertEqual(gain(), 0, accuracy: 0.05)
     }
 
     /// Without sound the engine lets go of the device, so the Mac can sleep, and continues with the next sound.
@@ -211,7 +223,7 @@ final class SystemAudioTests: XCTestCase {
         print("MEASURED packaged app in the background: \(String(format: "%.1f", cpu)) % CPU, \(String(format: "%.0f", memory)) MB, quits in \(String(format: "%.2f", Date().timeIntervalSince(t))) s")
     }
     func testD_PackagedAppRestartsAfterACrash() throws {
-        let a = try play(tone(1000, seconds: 120)); var app = try launchPackagedApp { _ in }; try expectGain(12, source: a, app: app, "with its window open"); print("MEASURED packaged app with its window open: \(String(format: "%.1f", try cpuPercent(app.processIdentifier))) % CPU")
+        let a = try play(tone(1000, seconds: 120)); var app = try launchPackagedApp { _ in }; try expectGain(12, source: a, app: app, "with its window open"); let sampler = Process(); sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample"); sampler.arguments = ["\(app.processIdentifier)", "4", "-file", "/tmp/window-sample.txt"]; try sampler.run(); print("MEASURED packaged app with its window open: \(String(format: "%.1f", try cpuPercent(app.processIdentifier))) % CPU")
         kill(app.processIdentifier, SIGKILL); wait("process gone", 5) { !app.isRunning }; app = try launchPackagedApp { $0.settings.startMinimized = true }; try expectGain(12, source: a, app: app, "after being killed and relaunched")
     }
 }

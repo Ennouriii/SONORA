@@ -23,6 +23,7 @@ typedef struct {
     uint32_t overruns;                          // callbacks that used more than their time slice
     float load, peakLoad;                       // fraction of the buffer period, average / peak since last read
     int32_t lastFrames, inputBuffers, lastTapChannels;
+    float spanFrames;                           // from the time a sample was captured to the time it plays, as scheduled by macOS
 } SNIOStats;
 
 typedef struct SNIO SNIO;

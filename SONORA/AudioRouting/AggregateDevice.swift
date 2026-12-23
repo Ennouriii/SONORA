@@ -9,7 +9,8 @@ final class AggregateDevice {
     /// Streams contributed by the hardware itself (e.g. the microphone of a USB headset).
     private(set) var hardwareInputStreams = 0
 
-    init(output: OutputDevice, taps: [ProcessTap]) throws {
+    static var experimentDrift = true, experimentAutoStart = true
+    init(output: OutputDevice, taps: [ProcessTap], drift: Bool = AggregateDevice.experimentDrift) throws {
         // Aggregates cannot nest: use the members of a user-made aggregate or multi-output device directly.
         let members = output.isAggregate ? (AudioObject(id: output.id).getSubDevices() ?? [output.uid]) : [output.uid]
         let clock = output.isAggregate ? (AudioObject(id: output.id).getString(kAudioAggregateDevicePropertyMainSubDevice) ?? members[0]) : output.uid
@@ -19,9 +20,9 @@ final class AggregateDevice {
             kAudioAggregateDeviceMainSubDeviceKey: clock,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: output.isAggregate && (AudioObject(id: output.id).isStacked),
-            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: Self.experimentAutoStart,
             kAudioAggregateDeviceSubDeviceListKey: members.map { [kAudioSubDeviceUIDKey: $0, kAudioSubDeviceDriftCompensationKey: $0 != clock] as [String: Any] },
-            kAudioAggregateDeviceTapListKey: taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: true] as [String: Any] }
+            kAudioAggregateDeviceTapListKey: taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: drift] as [String: Any] }
         ]
         var device = AudioObjectID(kAudioObjectUnknown)
         let status = AudioHardwareCreateAggregateDevice(description as CFDictionary, &device)

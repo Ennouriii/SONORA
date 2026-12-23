@@ -17,7 +17,7 @@ struct SNIO {
     float left[kChunk], right[kChunk];
     std::atomic<uint64_t> callbacks{0};
     std::atomic<uint32_t> gaps{0}, overruns{0};
-    std::atomic<float> load{0}, peak{0};
+    std::atomic<float> load{0}, peak{0}, span{0};
     std::atomic<int32_t> frames{0}, inputs{0}, tapChannels{0};
 };
 
@@ -28,16 +28,16 @@ SNIO *sn_io_create(SNKernel *kernel) {
     return io;
 }
 void sn_io_destroy(SNIO *io) { delete io; }
-void sn_io_configure(SNIO *io, SNIOLayout layout, double sampleRate) { io->layout = layout; io->sampleRate = sampleRate; io->expected = -1; io->load = 0; io->peak = 0; }
+void sn_io_configure(SNIO *io, SNIOLayout layout, double sampleRate) { io->layout = layout; io->sampleRate = sampleRate; io->expected = -1; io->load = 0; io->peak = 0; io->span = 0; }
 void sn_io_layout_set_source(SNIOLayout *l, int tap, int source) { if (tap >= 0 && tap < SN_MAX_SOURCES) l->sourceForTap[tap] = source; }
 uint64_t sn_io_callback_count(const SNIO *io) { return io->callbacks.load(std::memory_order_relaxed); }
 void sn_io_read_stats(SNIO *io, SNIOStats *o) {
     o->callbacks = io->callbacks; o->discontinuities = io->gaps; o->overruns = io->overruns;
     o->load = io->load; o->peakLoad = io->peak.exchange(0);
-    o->lastFrames = io->frames; o->inputBuffers = io->inputs; o->lastTapChannels = io->tapChannels;
+    o->lastFrames = io->frames; o->inputBuffers = io->inputs; o->lastTapChannels = io->tapChannels; o->spanFrames = io->span;
 }
 
-OSStatus sn_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *, AudioBufferList *out, const AudioTimeStamp *outTime, void *client) {
+OSStatus sn_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *inTime, AudioBufferList *out, const AudioTimeStamp *outTime, void *client) {
     auto *io = static_cast<SNIO *>(client);
     const uint64_t started = mach_absolute_time();
 #if defined(__x86_64__)
@@ -83,6 +83,7 @@ OSStatus sn_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList
         if (io->expected >= 0 && std::fabs(outTime->mSampleTime - io->expected) > 1) io->gaps.fetch_add(1, std::memory_order_relaxed);
         io->expected = outTime->mSampleTime + frames;
     }
+    if (inTime && outTime && (inTime->mFlags & outTime->mFlags & kAudioTimeStampHostTimeValid)) io->span.store((float)((double)(int64_t)(outTime->mHostTime - inTime->mHostTime) * io->ticksToSeconds * io->sampleRate), std::memory_order_relaxed);
     const float used = (float)((double)(mach_absolute_time() - started) * io->ticksToSeconds * io->sampleRate / frames);
     io->load.store(io->load.load(std::memory_order_relaxed) * 0.95f + used * 0.05f, std::memory_order_relaxed);
     if (used > io->peak.load(std::memory_order_relaxed)) io->peak.store(used, std::memory_order_relaxed);
