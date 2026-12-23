@@ -1,0 +1,92 @@
+//  SonoraApp.swift — entry point. Windows are AppKit-managed so SONORA can start and keep running without them.
+import SwiftUI
+
+@main
+struct SonoraApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    var body: some Scene {
+        MenuBarExtra { MenuBarView(openMain: { delegate.showMainWindow() }).environment(delegate.model) } label: { MenuBarLabel(model: delegate.model) }
+            .menuBarExtraStyle(.window)
+            .commands { SonoraCommands(delegate: delegate) }
+    }
+}
+
+private struct MenuBarLabel: View {
+    let model: AppModel
+    var body: some View { Image(systemName: "slider.vertical.3").opacity(model.isOn && !model.bypass ? 1 : 0.4).accessibilityLabel("SONORA") }
+}
+
+private struct SonoraCommands: Commands {
+    let delegate: AppDelegate
+    var body: some Commands {
+        let model = delegate.model
+        CommandGroup(replacing: .newItem) {
+            Button("Save as Preset…") { SavePresetPrompt.run(model) }.keyboardShortcut("s")
+            Button("Import Presets…") { model.importPresets() }.keyboardShortcut("o")
+        }
+        CommandGroup(replacing: .appSettings) { Button("Settings…") { delegate.showStudio(.settings) }.keyboardShortcut(",") }
+        CommandMenu("Sound") {
+            Button(model.isOn ? "Turn SONORA Off" : "Turn SONORA On") { model.isOn.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
+            Button(model.bypass ? "Resume Processing" : "Compare Original") { model.bypass.toggle() }.keyboardShortcut("b")
+            Button(model.master.muted ? "Unmute" : "Mute") { model.master.muted.toggle() }.keyboardShortcut("m", modifiers: [.command, .shift])
+            Divider()
+            Button("Emergency Bypass") { model.emergencyBypass() }.keyboardShortcut(.escape, modifiers: [.command, .shift])
+        }
+        CommandMenu("Studio") {
+            Button("Main Window") { delegate.showMainWindow() }.keyboardShortcut("0")
+            Divider()
+            ForEach(Array(AppSection.allCases.enumerated()), id: \.element) { i, s in
+                if i < 9 { Button(s.title) { delegate.showStudio(s) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)"))) } else { Button(s.title) { delegate.showStudio(s) } }
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let model = AppModel()
+    private var main: NSWindow?
+    private var studio: NSWindow?
+    /// Unit tests load into the app; they must not start capturing the developer's audio.
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || ProcessInfo.processInfo.environment["XCTestBundlePath"] != nil
+
+    func applicationDidFinishLaunching(_: Notification) {
+        guard !Self.isTesting else { return }
+        if model.settings.menuBarOnly { NSApp.setActivationPolicy(.accessory) }
+        model.start()
+        #if DEBUG
+        if DebugSnapshots.runIfRequested(self) { return }
+        #endif
+        if !model.settings.startMinimized { showMainWindow() }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { if !hasVisibleWindows { showMainWindow() }; return true }
+    func applicationWillTerminate(_: Notification) { if !Self.isTesting { model.shutdown() } }
+
+    @discardableResult func showMainWindow() -> NSWindow {
+        let w = main ?? makeWindow("SONORA", CompactView.size, minimum: .init(width: CompactView.size.width, height: 660), autosave: "Main")
+        main = w
+        present(w) { AnyView(CompactView(openStudio: { [weak self] s in self?.showStudio(s) }).environment(model)) }
+        return w
+    }
+    @discardableResult func showStudio(_ section: AppSection) -> NSWindow {
+        model.section = section
+        let w = studio ?? makeWindow("SONORA Studio", .init(width: 1180, height: 780), minimum: .init(width: 1040, height: 700), autosave: "Studio")
+        studio = w
+        present(w) { AnyView(StudioView().environment(model)) }
+        return w
+    }
+
+    private func makeWindow(_ title: String, _ size: CGSize, minimum: CGSize, autosave: String) -> NSWindow {
+        let w = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = title; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false
+        w.delegate = self; w.contentMinSize = minimum; w.center(); w.setFrameAutosaveName(autosave)
+        return w
+    }
+    /// Content exists only while the window is open, so meters and FFT stop with it.
+    private func present(_ w: NSWindow, _ content: () -> AnyView) {
+        if !(w.contentView is NSHostingView<AnyView>) { let h = NSHostingView(rootView: content()); h.sizingOptions = [.minSize]; w.contentView = h }
+        w.makeKeyAndOrderFront(nil); NSApp.activate()
+    }
+    func windowWillClose(_ n: Notification) { let w = n.object as? NSWindow; DispatchQueue.main.async { w?.contentView = NSView() } }
+}

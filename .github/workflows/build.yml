@@ -5,21 +5,71 @@ on:
   push:
     branches:
       - main
+      - 'arena/**'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # stores screenshots and the DMG where the results check can link to them
+  checks: write     # publishes the test report as a check
 
 jobs:
   build:
     name: Build macOS Application
     runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/build/ci
 
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Show macOS version
-        run: sw_vers
+      - name: Show versions
+        run: |
+          mkdir -p "$OUT"
+          { sw_vers; xcodebuild -version; swift --version; } 2>&1 | tee "$OUT/versions.txt"
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: DSP kernel tests
+        run: |
+          set -o pipefail
+          scripts/test-kernel.sh 2>&1 | tee "$OUT/kernel.txt"
+          scripts/test-kernel.sh --sanitize 2>&1 | tee "$OUT/kernel-sanitized.txt"
 
-      - name: List project files
-        run: ls -la
+      - name: Compile app and tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|warning:|BUILD|\*\*" | sort -u
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -skip-testing:SONORATests/SystemAudioTests 2>&1 | tee "$OUT/unit.txt" | grep -E "error:|MEASURED|Executed|\*\*"
+
+      - name: Screenshots
+        if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
+        run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+
+      - name: System audio tests
+        if: always() && hashFiles('build/dd/Build/Products/Debug/SONORA.app/Contents/Info.plist') != ''
+        run: |
+          set -o pipefail
+          scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
+
+      - name: Package DMG
+        run: |
+          set -o pipefail
+          scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: SONORA-dmg
+          path: build/SONORA-*.dmg
+
+      - name: Publish report
+        if: always()
+        run: scripts/ci-report.sh "$OUT"

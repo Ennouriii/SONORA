@@ -1,0 +1,299 @@
+//  SystemAudioEngine.swift — owns taps, routing device and I/O; recovers from everything it can.
+//
+//  Safety model
+//  ------------
+//  1. Listening first. Until real samples arrive, taps are created *unmuted* and SONORA outputs silence,
+//     so macOS keeps playing normally. If the capture permission is missing, taps deliver zeros forever
+//     and the user simply keeps hearing unprocessed audio.
+//  2. Once a non-silent sample has been captured, the taps switch to "muted when tapped" and the output
+//     gate opens. From then on SONORA is the only path to the speakers.
+//  3. Stopping, failing, crashing or being killed destroys the taps, which un-mutes the original audio.
+import AppKit
+import CoreAudio
+import Foundation
+
+final class SystemAudioEngine: @unchecked Sendable {
+    enum State: Equatable {
+        case off, starting, listening, active, recovering(String), failed(String)
+        var isRunning: Bool { self == .listening || self == .active }
+    }
+    struct Info: Equatable {
+        var state = State.off
+        var device: OutputDevice?
+        var sampleRate = 48000.0
+        var bufferFrames = 0
+        var latencyMs = 0.0
+        var permissionSuspect = false
+        var restarts = 0
+        var ownTaps = 0
+    }
+    struct Options: Equatable { var outputUID: String?; var bufferFrames = 512 }
+
+    let kernel: OpaquePointer
+    private let io: OpaquePointer
+    private let queue = DispatchQueue(label: "sonora.engine", qos: .userInitiated)
+    private let hardware: PropertyListeners
+    private let deviceEvents: PropertyListeners
+
+    // Everything below is confined to `queue`.
+    private var wanted = false
+    private var options = Options()
+    private var plan = TapPlan()
+    private var info = Info()
+    private var globalTap: ProcessTap?
+    private var appTaps: [ProcessTap] = []
+    private var device: AggregateDevice?
+    private var procID: AudioDeviceIOProcID?
+    private var permissionVerified = false
+    private var failures = 0
+    private var generation = 0
+    private var restartWork: DispatchWorkItem?
+    private var watchdog: DispatchSourceTimer?
+    private var lastCallbacks: UInt64 = 0
+    private var stalledTicks = 0
+    private var listeningSince = Date()
+    private var insertLatency = 0.0
+    private var workspaceTokens: [NSObjectProtocol] = []
+
+    /// Called on the engine queue whenever `Info` changes.
+    var onChange: (@Sendable (Info) -> Void)?
+    /// Called on the engine queue, with I/O stopped, before running at a new format.
+    var onPrepare: ((Double) -> Void)?
+
+    init() {
+        kernel = sn_kernel_create()
+        io = sn_io_create(kernel)
+        hardware = PropertyListeners(queue: queue)
+        deviceEvents = PropertyListeners(queue: queue)
+        hardware.add(.system, kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.defaultOutputChanged() }
+        hardware.add(.system, kAudioHardwarePropertyDevices) { [weak self] in self?.deviceListChanged() }
+        hardware.add(.system, kAudioHardwarePropertyServiceRestarted) { [weak self] in self?.scheduleRestart("The macOS audio service restarted", after: 1) }
+        let nc = NSWorkspace.shared.notificationCenter
+        workspaceTokens = [
+            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in self?.queue.async { self?.sleep() } },
+            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in self?.queue.async { self?.scheduleRestart("Waking up", after: 1) } }
+        ]
+    }
+    deinit {
+        workspaceTokens.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        teardown(); sn_io_destroy(io); sn_kernel_destroy(kernel)
+    }
+
+    // MARK: Control (any thread)
+
+    func start(_ options: Options, plan: TapPlan) {
+        queue.async { [self] in self.options = options; self.plan = plan; wanted = true; failures = 0; bringUp() }
+    }
+    func stop() { queue.async { [self] in wanted = false; restartWork?.cancel(); fadeOut(); teardown(); set(.off) } }
+    /// Synchronous stop for app termination and emergency bypass: when this returns, macOS plays natively again.
+    func stopNow() { queue.sync { wanted = false; restartWork?.cancel(); teardown(); set(.off) } }
+
+    func update(options new: Options) { queue.async { [self] in guard new != options else { return }; options = new; if wanted { scheduleRestart("Applying audio settings", after: 0) } } }
+    func update(plan new: TapPlan) { queue.async { [self] in apply(new) } }
+    /// Runs `work` while no audio callback can be executing, then resumes. Used to re-initialise plugins.
+    func setInsertLatency(_ seconds: Double) { queue.async { [self] in insertLatency = seconds; publishLatency() } }
+    /// Swaps the plugin insert and waits until the audio thread has let go of the old one.
+    func setInsert(_ render: SNInsertRender?, _ context: UnsafeMutableRawPointer?, released: @escaping () -> Void) {
+        queue.async { [self] in
+            sn_kernel_set_insert(kernel, render, context)
+            if procID == nil { sn_kernel_snap(kernel) }
+            let deadline = Date().addingTimeInterval(1)
+            while !sn_kernel_insert_settled(kernel), Date() < deadline { usleep(2000) }
+            if !sn_kernel_insert_settled(kernel) { teardown(); sn_kernel_snap(kernel); scheduleRestart("Reloading plugins", after: 0) }
+            sn_kernel_collect(kernel)
+            released()
+        }
+    }
+    func perform(_ work: @escaping (OpaquePointer) -> Void) { queue.async { [self] in work(kernel); if procID == nil { sn_kernel_snap(kernel) }; publishLatency() } }
+    func currentInfo() -> Info { queue.sync { info } }
+    func stats() -> SNIOStats { var s = SNIOStats(); sn_io_read_stats(io, &s); return s }
+
+    // MARK: Bring-up
+
+    private func bringUp() {
+        restartWork?.cancel()
+        teardown()
+        guard wanted else { set(.off); return }
+        if !info.state.isRunning, case .recovering = info.state {} else { set(.starting) }
+        do {
+            try build()
+            failures = 0
+            startWatchdog()
+        } catch {
+            teardown()
+            failures += 1
+            let reason = error.localizedDescription
+            Log.engine.error("start failed (\(self.failures)): \(reason, privacy: .public)")
+            if failures < 6 { scheduleRestart(reason, after: min(0.25 * pow(2, Double(failures)), 4)) }
+            else { set(.failed(reason + " Audio is playing without processing.")) }
+        }
+    }
+
+    private func build() throws {
+        guard let output = options.outputUID.flatMap(OutputDevice.find) ?? OutputDevice.systemDefault() else { throw SonoraError("No output device is available.") }
+        guard let own = AudioProcess.object(for: getpid()) else { throw SonoraError("SONORA is not registered with Core Audio yet.") }
+
+        let mute: CATapMuteBehavior = permissionVerified ? .mutedWhenTapped : .unmuted
+        let global = try ProcessTap(.everythingExcept([own] + plan.globalExclusions), mute: mute, name: "SONORA")
+        let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)") }
+        let aggregate = try AggregateDevice(output: output, taps: [global] + perApp)
+        aggregate.setBufferFrames(options.bufferFrames)
+        let rate = aggregate.sampleRate
+        guard rate >= 8000 else { throw SonoraError("The output device reports no valid sample rate.") }
+
+        sn_kernel_set_gate(kernel, false)
+        sn_kernel_prepare(kernel, rate, 4096)
+        onPrepare?(rate)
+        sn_io_configure(io, aggregate.layout(sources: [0] + plan.apps.map(\.source), preferred: AudioObject(id: output.id).preferredStereo), rate)
+
+        var proc: AudioDeviceIOProcID?
+        var status = AudioDeviceCreateIOProcID(aggregate.id, sn_io_proc, UnsafeMutableRawPointer(io), &proc)
+        guard status == noErr, let proc else { throw SonoraError("The audio callback could not be registered", status) }
+        aggregate.disableHardwareInputs(for: proc)
+        globalTap = global; appTaps = perApp; device = aggregate; procID = proc
+        status = AudioDeviceStart(aggregate.id, proc)
+        guard status == noErr else { throw SonoraError("The audio device could not be started", status) }
+
+        generation += 1
+        info.device = output; info.sampleRate = rate; info.bufferFrames = aggregate.bufferFrames; info.ownTaps = perApp.count; info.permissionSuspect = false
+        observe(output, aggregate)
+        publishLatency()
+        if permissionVerified { sn_kernel_set_gate(kernel, true); set(.active) } else { listen() }
+        Log.engine.info("running on \(output.name, privacy: .public) at \(rate) Hz, \(self.info.bufferFrames) frames, \(perApp.count) app taps")
+    }
+
+    /// Waits for the first real sample before taking over playback. See the safety model above.
+    private func listen() {
+        set(.listening)
+        listeningSince = Date()
+        let baseline = sn_kernel_non_silent_frames(kernel)
+        poll(generation, baseline)
+    }
+    private func poll(_ gen: Int, _ baseline: UInt64) {
+        guard gen == generation, procID != nil, info.state == .listening else { return }
+        if sn_kernel_non_silent_frames(kernel) > baseline { takeOver(); return }
+        if !info.permissionSuspect, Date().timeIntervalSince(listeningSince) > 4, AudioProcess.all().contains(where: { $0.isPlaying && $0.pid != getpid() }) {
+            info.permissionSuspect = true; publish()
+        }
+        queue.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.poll(gen, baseline) }
+    }
+    private func takeOver() {
+        permissionVerified = true
+        info.permissionSuspect = false
+        let taps = [globalTap].compactMap { $0 } + appTaps
+        if taps.allSatisfy({ $0.update(mute: .mutedWhenTapped) }) {
+            sn_kernel_set_gate(kernel, true)
+            set(.active)
+        } else { bringUp() }                    // rebuild with muting from the start
+    }
+
+    private func apply(_ new: TapPlan) {
+        let old = plan
+        guard new != old else { return }
+        plan = new
+        guard wanted, procID != nil else { return }
+        if new.sameShape(as: old), let own = AudioProcess.object(for: getpid()), let globalTap,
+           globalTap.update(target: .everythingExcept([own] + new.globalExclusions)),
+           zip(appTaps, new.apps).allSatisfy({ $0.update(target: .only($1.processes)) }) { return }
+        scheduleRestart("Updating the mixer", after: 0.05, quiet: true)
+    }
+
+    // MARK: Teardown
+
+    private func fadeOut() {
+        guard procID != nil, info.state == .active else { return }
+        sn_kernel_set_gate(kernel, false)
+        let deadline = Date().addingTimeInterval(0.12)
+        usleep(5000)
+        while !sn_kernel_gate_settled(kernel), Date() < deadline { usleep(2000) }
+    }
+    private func teardown() {
+        generation += 1
+        watchdog?.cancel(); watchdog = nil
+        deviceEvents.removeAll()
+        if let device, let procID { AudioDeviceStop(device.id, procID); AudioDeviceDestroyIOProcID(device.id, procID) }
+        procID = nil
+        device = nil                            // aggregate first, then the taps it references
+        appTaps = []; globalTap = nil
+        sn_kernel_collect(kernel)
+    }
+
+    // MARK: Recovery
+
+    private func scheduleRestart(_ reason: String, after delay: Double, quiet: Bool = false) {
+        guard wanted else { return }
+        restartWork?.cancel()
+        if !quiet { set(.recovering(reason)) }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if !quiet { self.info.restarts += 1 }
+            self.fadeOut(); self.bringUp()
+        }
+        restartWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func observe(_ output: OutputDevice, _ aggregate: AggregateDevice) {
+        let real = AudioObject(id: output.id)
+        deviceEvents.add(real, kAudioDevicePropertyDeviceIsAlive) { [weak self] in
+            guard let self, (real.get(kAudioDevicePropertyDeviceIsAlive, default: UInt32(0)) ?? 0) == 0 else { return }
+            self.scheduleRestart("\(output.name) was disconnected", after: 0.3)
+        }
+        deviceEvents.add(real, kAudioDevicePropertyNominalSampleRate) { [weak self] in
+            guard let self, let r = real.get(kAudioDevicePropertyNominalSampleRate, default: Float64(0)), abs(r - self.info.sampleRate) > 1 else { return }
+            self.scheduleRestart("The sample rate changed", after: 0.2)
+        }
+        deviceEvents.add(real, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput) { [weak self] in
+            guard let self, let d = OutputDevice(output.id) else { return }
+            self.info.device = d; self.publish()    // same device, different jack: only the profile changes
+        }
+        deviceEvents.add(aggregate.object, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput) { [weak self] in
+            guard let self, let d = self.device, d.object.streamChannels(kAudioObjectPropertyScopeOutput).isEmpty else { return }
+            self.scheduleRestart("The output changed", after: 0.3)
+        }
+    }
+
+    private func defaultOutputChanged() {
+        guard wanted, options.outputUID == nil || OutputDevice.find(uid: options.outputUID!) == nil else { return }
+        guard let now = OutputDevice.systemDefault(), now.uid != info.device?.uid || !info.state.isRunning else { return }
+        scheduleRestart("Switching to \(now.name)", after: 0.15)
+    }
+    private func deviceListChanged() {
+        guard wanted else { return }
+        if case .failed = info.state { failures = 0; scheduleRestart("A device was connected", after: 0.5); return }
+        // A pinned output device came back.
+        if let pinned = options.outputUID, info.device?.uid != pinned, OutputDevice.find(uid: pinned) != nil { scheduleRestart("Returning to the selected output", after: 0.3) }
+    }
+    private func sleep() { guard wanted else { return }; restartWork?.cancel(); teardown(); set(.recovering("Sleeping")) }
+
+    /// If callbacks stop arriving while the taps mute the originals, the user would hear nothing: rebuild.
+    private func startWatchdog() {
+        lastCallbacks = sn_io_callback_count(io); stalledTicks = 0
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 1, repeating: 0.5)
+        t.setEventHandler { [weak self] in
+            guard let self, self.procID != nil else { return }
+            sn_kernel_collect(self.kernel)
+            let now = sn_io_callback_count(self.io)
+            self.stalledTicks = now == self.lastCallbacks ? self.stalledTicks + 1 : 0
+            self.lastCallbacks = now
+            if self.stalledTicks >= 3 { self.stalledTicks = 0; self.scheduleRestart("Audio stopped flowing", after: 0) }
+        }
+        t.resume(); watchdog = t
+    }
+
+    /// Test hook: simulates a dead I/O thread. The watchdog must notice and rebuild.
+    func simulateStall() { queue.async { [self] in if let device, let procID { AudioDeviceStop(device.id, procID) } } }
+
+    // MARK: Status
+
+    private func publishLatency() {
+        guard let d = info.device, info.sampleRate > 0 else { return }
+        // One buffer of capture, one of playback, the DSP's own delay, and the hardware's.
+        let frames = Double(2 * info.bufferFrames + Int(sn_kernel_latency_frames(kernel)) + d.latencyFrames)
+        info.latencyMs = (frames / info.sampleRate + insertLatency) * 1000
+        publish()
+    }
+    private func set(_ s: State) { guard info.state != s else { return }; info.state = s; if !s.isRunning { info.permissionSuspect = false }; publish() }
+    private func publish() { onChange?(info) }
+}
