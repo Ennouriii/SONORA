@@ -91,6 +91,8 @@ final class AppModel {
         started = true
         if let id = settings.defaultPresetID, let p = presets.first(where: { $0.id == id }) { sound.apply(p); activePresetID = id }
         engine.onChange = { [weak self] info in DispatchQueue.main.async { MainActor.assumeIsolated { self?.engineChanged(info) } } }
+        analyzer.metersAreRunning = { [weak self] in self?.meters.isRunning == true }
+        meters.onUpdate = { [weak self] in self?.analyzer.showWaitingFrame() }
         plugins.onRecordsChanged = { [weak self] r in self?.pluginRecords = r; self?.save() }
         plugins.restore(pluginRecords)
         analyzer.configure(settings.analyzer, lowCPU: settings.lowCPU)

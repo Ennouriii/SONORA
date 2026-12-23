@@ -150,10 +150,13 @@ final class SystemAudioTests: XCTestCase {
             apply(master: .init()); startActive(.init(outputUID: nil, bufferFrames: frames)); let ears = try listen([a, own()]), r = ears.record(2.5), info = engine.currentInfo()
             let at = try XCTUnwrap(r[0].indices.dropLast(Int(ears.rate / 2)).max { abs(r[0][$0]) < abs(r[0][$1]) }), window = at..<min(at + Int(ears.rate / 2), r[1].count), out = try XCTUnwrap(window.max { abs(r[1][$0]) < abs(r[1][$1]) })
             XCTAssertGreaterThan(abs(r[0][at]), 0.2, "click found"); XCTAssertGreaterThan(abs(r[1][out]), 0.2, "click came through")
-            // The listener hears SONORA's output one buffer later than it hears the app, so the reading is an upper bound.
+            // The listener works in blocks of 512 frames and SONORA in blocks of `frames`; it cannot tell time more finely.
+            for d in AudioObject.system.getArray(kAudioHardwarePropertyDevices, of: AudioObjectID(0)).map({ AudioObject(id: $0) }) where (d.getString(kAudioDevicePropertyDeviceUID) ?? "").hasPrefix(AggregateDevice.uidPrefix) {
+                for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] { var x = AudioObject.address(kAudioDevicePropertySafetyOffset, scope), can = DarwinBoolean(false), v = UInt32(256); let q = AudioObjectIsPropertySettable(d.id, &x, &can), w = AudioObjectSetPropertyData(d.id, &x, 0, nil, 4, &v); print("MEASURED DIAG safety offset settable \(can) (\(q)), set -> \(w), now \(d.get(kAudioDevicePropertySafetyOffset, scope, default: UInt32(0)) ?? 0)") }
+            }
             let heard = Double(out - at) / ears.rate * 1000, scheduled = (Double(engine.stats().spanFrames) + Double(sn_kernel_latency_frames(engine.kernel))) / info.sampleRate * 1000
             print("MEASURED added delay: \(frames)-frame buffer (\(info.bufferFrames) used): macOS schedules \(String(format: "%.1f", scheduled)) ms, a click was heard \(String(format: "%.1f", heard)) ms later, the app shows \(String(format: "%.1f", info.latencyMs)) ms")
-            XCTAssertEqual(info.bufferFrames, frames); XCTAssertEqual(info.latencyMs, scheduled, accuracy: 2, "the displayed latency is the real one"); XCTAssertEqual(heard, scheduled, accuracy: 1000 * Double(frames) / info.sampleRate + 8); engine.stopNow()
+            XCTAssertEqual(info.bufferFrames, frames); XCTAssertEqual(info.latencyMs, scheduled, accuracy: 2, "the displayed latency is the real one"); XCTAssertEqual(heard, scheduled, accuracy: 1000 * Double(frames + 512) / info.sampleRate + 3); engine.stopNow()
         }
     }
     func testB_AudioUnitHosting() throws {

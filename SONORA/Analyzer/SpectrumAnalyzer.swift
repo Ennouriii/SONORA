@@ -69,6 +69,15 @@ final class SpectrumAnalyzer {
     @ObservationIgnored private var viewers = 0
     @ObservationIgnored private var settings = AppSettings.Analyzer()
     @ObservationIgnored private var lowCPU = false
+    @ObservationIgnored private var waiting: (SpectrumFrame?, SpectrumFrame?)?
+    /// While meters run, a new frame waits for their next update, so the window redraws once for both.
+    @ObservationIgnored var metersAreRunning: () -> Bool = { false }
+    func showWaitingFrame() {
+        guard let (a, b) = waiting else { return }
+        waiting = nil
+        if let a, a != pre { pre = a }
+        if let b, b != post { post = b }
+    }
 
     init(kernel: OpaquePointer) { self.kernel = kernel }
 
@@ -83,14 +92,14 @@ final class SpectrumAnalyzer {
         timer?.cancel(); timer = nil
         let on = viewers > 0 && settings.enabled
         sn_kernel_set_analyzer_enabled(kernel, on)
-        guard on else { pre = .init(); post = .init(); return }
+        guard on else { waiting = nil; pre = .init(); post = .init(); return }
         let s = settings, size = lowCPU ? min(s.fftSize, 2048) : s.fftSize, rate = lowCPU ? min(s.refreshRate, 15) : s.refreshRate
         guard let worker = Worker(kernel: kernel, size: size, settings: s, interval: 1 / Double(rate)) else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 0.02, repeating: 1 / Double(rate), leeway: .milliseconds(4))
         t.setEventHandler { [weak self] in
             let (a, b) = worker.run()
-            DispatchQueue.main.async { MainActor.assumeIsolated { guard let self, self.timer != nil else { return }; if let a { self.pre = a }; if let b { self.post = b } } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { guard let self, self.timer != nil else { return }; self.waiting = (a, b); if rate > 30 || !self.metersAreRunning() { self.showWaitingFrame() } } }
         }
         t.resume(); timer = t
     }

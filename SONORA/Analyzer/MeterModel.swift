@@ -27,6 +27,8 @@ final class MeterModel {
     init(engine: SystemAudioEngine) { self.engine = engine }
     func attach() { viewers += 1; if timer == nil { startTimer() } }
     func detach() { viewers = max(0, viewers - 1); if viewers == 0 { stop() } }
+    var isRunning: Bool { timer != nil }
+    @ObservationIgnored var onUpdate: (() -> Void)?
     private func stop() { timer?.invalidate(); timer = nil }
     private func startTimer() {
         let t = Timer(timeInterval: 1 / rate, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
@@ -37,6 +39,7 @@ final class MeterModel {
     func resetClip() { clippedAt = nil }
 
     private func update() {
+        onUpdate?()
         var m = SNMeters()
         sn_kernel_read_meters(engine.kernel, &m)
         let fall = Float(24 / rate)

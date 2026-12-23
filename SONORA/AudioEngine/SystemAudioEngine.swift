@@ -66,7 +66,8 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var snapshot = Info()
 
     /// Seconds without sound until I/O pauses. A running audio callback keeps the Mac from going to sleep.
-    var idleAfter = 30.0
+    /// Resuming takes up to half a second, during which macOS plays the original, so this should be rare.
+    var idleAfter = 300.0
     private var workspaceTokens: [NSObjectProtocol] = []
 
     /// Called on the engine queue whenever `Info` changes.
@@ -337,9 +338,10 @@ final class SystemAudioEngine: @unchecked Sendable {
         playbackEvents.removeAll()
         lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date(); listeningSince = Date()
         sn_io_clock_restarts(io)
-        let status = AudioDeviceStart(device.id, procID)
+        let began = Date(), status = AudioDeviceStart(device.id, procID)
         guard status == noErr else { scheduleRestart("Resuming", after: 0); return }
         info.idle = false; publish()
+        Log.engine.info("resumed; starting the device took \(Int(Date().timeIntervalSince(began) * 1000)) ms")
     }
 
     /// Test hook: simulates a dead I/O thread. The watchdog must notice and rebuild.
