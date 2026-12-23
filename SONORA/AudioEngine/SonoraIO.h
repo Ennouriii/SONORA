@@ -34,8 +34,10 @@ void sn_io_layout_set_source(SNIOLayout *layout, int tap, int source);
 void sn_io_read_stats(SNIO *io, SNIOStats *out);
 uint64_t sn_io_callback_count(const SNIO *io);
 
+#pragma clang assume_nonnull begin
 OSStatus sn_io_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
-                    AudioBufferList *output, const AudioTimeStamp *outputTime, void *client);
+                    AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

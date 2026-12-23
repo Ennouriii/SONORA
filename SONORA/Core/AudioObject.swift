@@ -18,17 +18,17 @@ struct AudioObject: Hashable {
     }
 
     /// Reads a plain-old-data property.
-    func get<T>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+    func get<T: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
                 _ element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain, default initial: T) -> T? {
         var a = Self.address(selector, scope, element), value = initial, size = UInt32(MemoryLayout<T>.size)
-        return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr ? value : nil
+        return withUnsafeMutableBytes(of: &value) { AudioObjectGetPropertyData(id, &a, 0, nil, &size, $0.baseAddress!) } == noErr ? value : nil
     }
 
-    func getArray<T>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, of initial: T) -> [T] {
+    func getArray<T: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, of initial: T) -> [T] {
         var a = Self.address(selector, scope), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
         var values = Array(repeating: initial, count: Int(size) / MemoryLayout<T>.stride)
-        guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &values) == noErr else { return [] }
+        guard !values.isEmpty, values.withUnsafeMutableBytes({ AudioObjectGetPropertyData(id, &a, 0, nil, &size, $0.baseAddress!) }) == noErr else { return [] }
         return Array(values.prefix(Int(size) / MemoryLayout<T>.stride))
     }
 
@@ -39,9 +39,9 @@ struct AudioObject: Hashable {
     }
 
     @discardableResult
-    func set<T>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ value: T) -> OSStatus {
-        var a = Self.address(selector, scope), v = value
-        return AudioObjectSetPropertyData(id, &a, 0, nil, UInt32(MemoryLayout<T>.size), &v)
+    func set<T: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ value: T) -> OSStatus {
+        var a = Self.address(selector, scope)
+        return withUnsafeBytes(of: value) { AudioObjectSetPropertyData(id, &a, 0, nil, UInt32($0.count), $0.baseAddress!) }
     }
 
     /// Channel count per stream, in buffer-list order.
