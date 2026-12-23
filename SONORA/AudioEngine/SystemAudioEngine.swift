@@ -336,6 +336,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         guard info.idle, Self.anotherAppIsPlaying(), let device, let procID else { return }
         playbackEvents.removeAll()
         lastCallbacks = sn_io_callback_count(io); stalledTicks = 0; quietSince = Date(); listeningSince = Date()
+        sn_io_clock_restarts(io)
         let status = AudioDeviceStart(device.id, procID)
         guard status == noErr else { scheduleRestart("Resuming", after: 0); return }
         info.idle = false; publish()
@@ -347,9 +348,8 @@ final class SystemAudioEngine: @unchecked Sendable {
     // MARK: Status
 
     private func publishLatency() {
-        guard let d = info.device, info.sampleRate > 0 else { return }
-        // One buffer of capture, one of playback, the DSP's own delay, and the hardware's.
-        let frames = Double(2 * info.bufferFrames + Int(sn_kernel_latency_frames(kernel)) + d.latencyFrames)
+        guard let d = info.device, let device, info.sampleRate > 0 else { return }
+        let frames = Double(device.roundTripFrames + Int(sn_kernel_latency_frames(kernel)) + d.latencyFrames)
         info.latencyMs = (frames / info.sampleRate + insertLatency) * 1000
         publish()
     }

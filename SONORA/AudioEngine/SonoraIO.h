@@ -32,6 +32,8 @@ SNIO *sn_io_create(SNKernel *kernel);
 void sn_io_destroy(SNIO *io);
 /// Only while I/O is stopped.
 void sn_io_configure(SNIO *io, SNIOLayout layout, double sampleRate);
+/// The device's sample clock starts anew: do not count that as a gap. Only while I/O is stopped.
+void sn_io_clock_restarts(SNIO *io);
 void sn_io_layout_set_source(SNIOLayout *layout, int tap, int source);
 void sn_io_read_stats(SNIO *io, SNIOStats *out);
 uint64_t sn_io_callback_count(const SNIO *io);

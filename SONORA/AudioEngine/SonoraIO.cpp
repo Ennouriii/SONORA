@@ -13,6 +13,7 @@ struct SNIO {
     SNKernel *kernel;
     SNIOLayout layout{};
     double sampleRate = 48000, ticksToSeconds = 0, expected = -1;
+    int settling = 0;                           // the clock may still be corrected right after a start
     static constexpr int kChunk = 512;
     float left[kChunk], right[kChunk];
     std::atomic<uint64_t> callbacks{0};
@@ -28,7 +29,8 @@ SNIO *sn_io_create(SNKernel *kernel) {
     return io;
 }
 void sn_io_destroy(SNIO *io) { delete io; }
-void sn_io_configure(SNIO *io, SNIOLayout layout, double sampleRate) { io->layout = layout; io->sampleRate = sampleRate; io->expected = -1; io->load = 0; io->peak = 0; io->span = 0; }
+void sn_io_configure(SNIO *io, SNIOLayout layout, double sampleRate) { io->layout = layout; io->sampleRate = sampleRate; sn_io_clock_restarts(io); io->load = 0; io->peak = 0; io->span = 0; }
+void sn_io_clock_restarts(SNIO *io) { io->expected = -1; io->settling = 50; }
 void sn_io_layout_set_source(SNIOLayout *l, int tap, int source) { if (tap >= 0 && tap < SN_MAX_SOURCES) l->sourceForTap[tap] = source; }
 uint64_t sn_io_callback_count(const SNIO *io) { return io->callbacks.load(std::memory_order_relaxed); }
 void sn_io_read_stats(SNIO *io, SNIOStats *o) {
@@ -80,7 +82,8 @@ OSStatus sn_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList
     }
 
     if (outTime && (outTime->mFlags & kAudioTimeStampSampleTimeValid)) {
-        if (io->expected >= 0 && std::fabs(outTime->mSampleTime - io->expected) > 1) io->gaps.fetch_add(1, std::memory_order_relaxed);
+        if (io->settling > 0) --io->settling;
+        else if (io->expected >= 0 && std::fabs(outTime->mSampleTime - io->expected) > 1) io->gaps.fetch_add(1, std::memory_order_relaxed);
         io->expected = outTime->mSampleTime + frames;
     }
     if (inTime && outTime && (inTime->mFlags & outTime->mFlags & kAudioTimeStampHostTimeValid)) io->span.store((float)((double)(int64_t)(outTime->mHostTime - inTime->mHostTime) * io->ticksToSeconds * io->sampleRate), std::memory_order_relaxed);

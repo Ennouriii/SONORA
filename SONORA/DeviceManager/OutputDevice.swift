@@ -46,7 +46,7 @@ struct OutputDevice: Identifiable, Hashable {
     let transport: DeviceTransport
     let sampleRate: Double
     let channels: Int
-    let latencyFrames: Int
+    let latencyFrames: Int                      // reported by the hardware, without its safety margin
     let isAggregate: Bool
 
     /// Persistent identity. Older Macs expose the speaker and the headphone jack as one device with two
@@ -69,9 +69,8 @@ struct OutputDevice: Identifiable, Hashable {
         transport = t
         isAggregate = (o.get(kAudioObjectPropertyClass, default: AudioClassID(0)) ?? 0) == kAudioAggregateDeviceClassID
         let device = o.get(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput, default: UInt32(0)) ?? 0
-        let safety = o.get(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput, default: UInt32(0)) ?? 0
         let stream = o.getArray(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, of: AudioObjectID(0)).first.flatMap { AudioObject(id: $0).get(kAudioStreamPropertyLatency, default: UInt32(0)) } ?? 0
-        latencyFrames = Int(device + safety + stream)
+        latencyFrames = Int(device + stream)
     }
 
     static func all() -> [OutputDevice] {

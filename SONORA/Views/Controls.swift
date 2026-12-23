@@ -379,12 +379,18 @@ struct LevelMeter: View {
             Text(label).font(.readout).foregroundStyle(Theme.tertiary).frame(width: 10)
             Canvas { ctx, s in
                 ctx.fill(Path(roundedRect: .init(origin: .zero, size: s), cornerRadius: 2), with: .color(Theme.well))
+                // One path per colour and brightness: resolving a colour costs more than drawing the segments.
                 let n = 60, w = s.width / CGFloat(n), peak = Self.x(channel.peak), rms = Self.x(channel.rms)
+                var lit = [Path(), Path(), Path()], dim = lit
                 for i in 0..<n {
                     let p = (CGFloat(i) + 0.5) / CGFloat(n)
                     guard p <= peak else { break }
-                    let c = p > Self.x(-3) ? Theme.danger : p > Self.x(-12) ? Theme.accent : Theme.ok
-                    ctx.fill(Path(.init(x: CGFloat(i) * w + 0.5, y: 1.5, width: w - 1, height: s.height - 3)), with: .color(c.opacity(p <= rms ? 1 : 0.45)))
+                    let zone = p > Self.x(-3) ? 2 : p > Self.x(-12) ? 1 : 0, r = CGRect(x: CGFloat(i) * w + 0.5, y: 1.5, width: w - 1, height: s.height - 3)
+                    if p <= rms { lit[zone].addRect(r) } else { dim[zone].addRect(r) }
+                }
+                for (zone, color) in [Theme.ok, Theme.accent, Theme.danger].enumerated() {
+                    if !lit[zone].isEmpty { ctx.fill(lit[zone], with: .color(color)) }
+                    if !dim[zone].isEmpty { ctx.fill(dim[zone], with: .color(color.opacity(0.45))) }
                 }
                 let h = Self.x(channel.hold) * s.width
                 if h > 2 { ctx.fill(Path(.init(x: h - 1.5, y: 1, width: 1.5, height: s.height - 2)), with: .color(Theme.text)) }

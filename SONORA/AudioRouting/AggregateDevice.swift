@@ -9,8 +9,7 @@ final class AggregateDevice {
     /// Streams contributed by the hardware itself (e.g. the microphone of a USB headset).
     private(set) var hardwareInputStreams = 0
 
-    static var experimentDrift = true, experimentAutoStart = true
-    init(output: OutputDevice, taps: [ProcessTap], drift: Bool = AggregateDevice.experimentDrift) throws {
+    init(output: OutputDevice, taps: [ProcessTap]) throws {
         // Aggregates cannot nest: use the members of a user-made aggregate or multi-output device directly.
         let members = output.isAggregate ? (AudioObject(id: output.id).getSubDevices() ?? [output.uid]) : [output.uid]
         let clock = output.isAggregate ? (AudioObject(id: output.id).getString(kAudioAggregateDevicePropertyMainSubDevice) ?? members[0]) : output.uid
@@ -20,9 +19,9 @@ final class AggregateDevice {
             kAudioAggregateDeviceMainSubDeviceKey: clock,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: output.isAggregate && (AudioObject(id: output.id).isStacked),
-            kAudioAggregateDeviceTapAutoStartKey: Self.experimentAutoStart,
+            kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceSubDeviceListKey: members.map { [kAudioSubDeviceUIDKey: $0, kAudioSubDeviceDriftCompensationKey: $0 != clock] as [String: Any] },
-            kAudioAggregateDeviceTapListKey: taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: drift] as [String: Any] }
+            kAudioAggregateDeviceTapListKey: taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: true] as [String: Any] }
         ]
         var device = AudioObjectID(kAudioObjectUnknown)
         let status = AudioHardwareCreateAggregateDevice(description as CFDictionary, &device)
@@ -48,6 +47,13 @@ final class AggregateDevice {
     var object: AudioObject { AudioObject(id: id) }
     var sampleRate: Double { object.get(kAudioDevicePropertyNominalSampleRate, default: Float64(0)) ?? 0 }
     var bufferFrames: Int { Int(object.get(kAudioDevicePropertyBufferFrameSize, default: UInt32(0)) ?? 0) }
+
+    /// Frames between capturing a sample and playing it: one buffer and one macOS safety margin each way.
+    /// macOS gives aggregates with taps a much larger margin than the hardware alone has.
+    var roundTripFrames: Int {
+        func safety(_ s: AudioObjectPropertyScope) -> Int { Int(object.get(kAudioDevicePropertySafetyOffset, s, default: UInt32(0)) ?? 0) }
+        return 2 * bufferFrames + safety(kAudioObjectPropertyScopeInput) + safety(kAudioObjectPropertyScopeOutput)
+    }
 
     func setBufferFrames(_ wanted: Int) {
         var frames = UInt32(wanted)
