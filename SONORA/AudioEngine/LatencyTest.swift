@@ -20,12 +20,14 @@ struct LatencyResult: Equatable, Sendable {
     var load = 0.0, peakLoad = 0.0
     var seconds = 0.0
     var hardware = ""
-    /// Whether the test listened to the device's own stream. That is exact to the frame. Otherwise macOS makes a mix for
+    /// Whether the result comes from the device's own stream, which is exact to the frame. Otherwise macOS makes a mix for
     /// each process in blocks of its own, the comparison can be off by some buffers, and the larger value counts.
     var exact = false
     var soundLost = false
+    var losses = 0                              // how often SONORA stopped receiving the test sound and had to reconnect
+    var stutter: String?                        // what happened when the playing app stuttered on purpose
     var delayMs: Double { exact ? heardMs : max(heardMs, scheduledMs) }
-    var isStable: Bool { problem == nil && compared > 0 && gaps == 0 && overruns == 0 && damaged == 0 && peakLoad < 0.9 && heardMax - heardMin < 1 }
+    var isStable: Bool { problem == nil && compared > 0 && gaps == 0 && overruns == 0 && damaged == 0 && losses == 0 && peakLoad < 0.9 && heardMax - heardMin < 1 }
 }
 
 /// Compares two recordings that were made on one clock.
@@ -111,7 +113,7 @@ final class LatencyTest: @unchecked Sendable {
         // Everything else plays past SONORA meanwhile, so that it cannot disturb the comparison.
         let otherSound = AudioProcess.all().contains { $0.object != sound && $0.pid != getpid() && $0.isPlaying }
         guard let own = AudioProcess.object(for: getpid()) else { throw SonoraError("SONORA is not registered with Core Audio yet.") }
-        var exact = SystemAudioEngine.streamProblem(device) == nil
+        let exact = SystemAudioEngine.streamProblem(device) == nil
 
         /// Something else on the Mac can disturb one run, so a setup with one or two faults gets a second one.
         func attempt(_ s: LatencySetup, _ seconds: Double) throws -> [LatencyResult] {
@@ -119,7 +121,6 @@ final class LatencyTest: @unchecked Sendable {
             if tries[0].soundLost {
                 sound = try startPlayer(rate: device.sampleRate)
                 tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds))
-                if tries[1].soundLost, exact { exact = false; tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds)) }
             } else if tries[0].problem == nil, !tries[0].isStable, tries[0].gaps + tries[0].overruns <= 2 {
                 tries.append(try measure(s, sound, own, device, exact: exact, seconds: seconds))
             }
@@ -138,7 +139,8 @@ final class LatencyTest: @unchecked Sendable {
         var best: LatencyResult?
         for candidate in results.filter(\.isStable).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(5) {
             progress(Double(setups.count) / Double(setups.count + 2), "Checking \(candidate.setup.route.title.lowercased()), \(candidate.setup.frames) frames for longer")
-            let r = try measure(candidate.setup, sound, own, device, exact: exact, seconds: longRun)
+            var r = try measure(candidate.setup, sound, own, device, exact: exact, seconds: longRun)
+            if r.isStable { checkStutter(&r) }
             results.append(r)
             if r.isStable { best = r; break }
         }
@@ -161,35 +163,56 @@ final class LatencyTest: @unchecked Sendable {
         guard info.route == setup.route else { r.problem = info.routeProblem ?? "not possible on this device"; return r }
         r.usedFrames = info.bufferFrames
         Thread.sleep(forTimeInterval: 1)                            // the fade-in, and the clocks, settle
-        // A new one each time: a listener that lives through a change of buffer size drifts, or hears nothing any more.
-        let listener: Listener
-        if exact, let l = try? Listener([sound, own], on: device, stream: true, seconds: seconds + 1) { listener = l; r.exact = true }
-        else { listener = try Listener([sound, own], on: device, stream: false, seconds: seconds + 1) }
+        // Two ways of listening, because each has a weakness: the device's own stream is exact to the frame but can go
+        // deaf when something stutters, and the mix is reliable but its timing is not. A listener can miss sound, but it
+        // cannot make up a perfect match, so one clean recording proves that the output was clean.
+        // New ones each time: a listener that lives through a change of buffer size drifts, or hears nothing any more.
+        let mix = try Listener([sound, own], on: device, stream: false, seconds: seconds + 1)
+        let stream = exact ? try? Listener([sound, own], on: device, stream: true, seconds: seconds + 1) : nil
         Thread.sleep(forTimeInterval: 0.2)
-        let received = sn_kernel_non_silent_frames(engine.kernel), start = engine.stats(), rebuilds = engine.currentInfo().builds
-        let (original, played) = listener.record(seconds)
-        let stats = engine.stats(), rate = listener.rate
-        r.seconds = Double(original.count) / rate
+        let received = sn_kernel_non_silent_frames(engine.kernel), start = engine.stats(), then = engine.currentInfo()
+        let recordings = Listener.record([stream, mix].compactMap { $0 }, seconds), stats = engine.stats()
+        r.losses = engine.currentInfo().losses - then.losses
         r.gaps = Int(stats.discontinuities &- start.discontinuities); r.overruns = Int(stats.overruns &- start.overruns)
         r.load = Double(stats.load); r.peakLoad = Double(stats.peakLoad)
         let fixed = Double(sn_kernel_latency_frames(engine.kernel))
         r.scheduledMs = (Double(stats.spanFrames) + fixed) / info.sampleRate * 1000
         r.spanMin = Double(stats.spanMin); r.spanMax = Double(stats.spanMax)
-        let c = DelayAnalysis.compare(original: original, played: played, limit: Int(rate * 0.25))
-        let delays = c.delays.sorted().map { Double($0) / rate * 1000 }
+        let heard = recordings.map { ($0, DelayAnalysis.compare(original: $0.original, played: $0.played, limit: Int($0.rate * 0.25))) }
+        guard let (tape, c) = heard.first(where: { $0.1.damaged == 0 && !$0.1.delays.isEmpty }) ?? heard.min(by: { $0.1.damaged < $1.1.damaged }) else { r.problem = "nothing was recorded"; return r }
+        let delays = c.delays.sorted().map { Double($0) / tape.rate * 1000 }
+        r.exact = tape.stream; r.seconds = Double(tape.original.count) / tape.rate
         r.damaged = c.damaged; r.compared = c.compared
-        if !original.contains(where: { $0 != 0 }) {
+        if !heard.contains(where: { $0.0.original.contains { $0 != 0 } }) {
             r.soundLost = true
             r.problem = "the test sound was not heard (player \(player?.isRunning == true ? "running" : "stopped"), SONORA received \(sn_kernel_non_silent_frames(engine.kernel) - received) frames)"
-        } else if delays.isEmpty { r.problem = played.contains { $0 != 0 } ? "SONORA’s output did not match the test sound" : "SONORA’s output was silent" }
+        } else if delays.isEmpty { r.problem = tape.played.contains { $0 != 0 } ? "SONORA’s output did not match the test sound" : "SONORA’s output was silent" }
         else { r.heardMs = delays[delays.count / 2]; r.heardMin = delays[0]; r.heardMax = delays[delays.count - 1] }
-        if engine.currentInfo().builds != rebuilds { r.problem = "had to reconnect during the measurement" }
+        if engine.currentInfo().builds != then.builds { r.problem = r.losses > 0 ? "lost the test sound" : "had to reconnect during the measurement" }
         let answered = DispatchSemaphore(value: 0), box = Box()
         engine.describeHardware { box.text = $0; answered.signal() }
         if answered.wait(timeout: .now() + 2) == .success { r.hardware = box.text }
         return r
     }
     private final class Box: @unchecked Sendable { var text = "" }
+
+    /// Holds the player up for a moment, as a busy Mac does with any app. On some routes macOS then stops delivering
+    /// that app. SONORA has to notice and get it back without leaving the route.
+    private func checkStutter(_ r: inout LatencyResult) {
+        guard let pid = player?.processIdentifier, player?.isRunning == true else { return }
+        func power(_ seconds: Double) -> Double { let e = engine.receivedEnergy(); Thread.sleep(forTimeInterval: seconds); return (engine.receivedEnergy() - e) / seconds }
+        let usual = power(1), before = engine.currentInfo(); var slowest = 0.0
+        for ms in [60, 200] {
+            kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT)
+            let began = Date(); Thread.sleep(forTimeInterval: 0.1)
+            while power(0.2) < usual * 0.5 { if Date().timeIntervalSince(began) > 4 { r.problem = "lost the test sound after a stutter of the player"; return } }
+            slowest = max(slowest, Date().timeIntervalSince(began) - 0.3)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        let after = engine.currentInfo(), lost = after.losses - before.losses
+        if after.builds != before.builds { r.problem = "lost the test sound after a stutter of the player"; return }
+        r.stutter = lost == 0 ? "the sound came back by itself" : "the sound went missing \(lost) of 2 times, SONORA had it back after \(String(format: "%.1f", slowest)) s"
+    }
 
     /// Soft, low-passed noise: no part of it repeats, so its delay is unambiguous.
     private func startPlayer(rate: Double) throws -> AudioObjectID {
@@ -228,12 +251,14 @@ final class LatencyTest: @unchecked Sendable {
     // MARK: Listening
 
     private final class Listener {
-        private let taps: [ProcessTap], device: AggregateDevice, recorder: OpaquePointer
+        struct Recording { var original: [Float], played: [Float], rate: Double, stream: Bool }
+        private let taps: [ProcessTap], device: AggregateDevice, recorder: OpaquePointer, stream: Bool
         private var proc: AudioDeviceIOProcID?
         let rate: Double
 
         init(_ processes: [AudioObjectID], on output: OutputDevice, stream: Bool, seconds: Double) throws {
             taps = try processes.map { try ProcessTap(.only([$0]), mute: .unmuted, name: "SONORA latency test", deviceUID: stream ? output.uid : nil) }
+            self.stream = stream
             device = try AggregateDevice(output: output, taps: taps)
             rate = device.sampleRate
             recorder = sn_recorder_create(Int32(device.hardwareInputStreams), Int32(processes.count), Int32(rate * seconds))
@@ -245,12 +270,14 @@ final class LatencyTest: @unchecked Sendable {
             if let proc { AudioDeviceStop(device.id, proc); AudioDeviceDestroyIOProcID(device.id, proc) }
             sn_recorder_destroy(recorder)
         }
-        func record(_ seconds: Double) -> (original: [Float], played: [Float]) {
-            sn_recorder_rewind(recorder)
+        static func record(_ all: [Listener], _ seconds: Double) -> [Recording] {
+            all.forEach { sn_recorder_rewind($0.recorder) }
             Thread.sleep(forTimeInterval: seconds)
-            let n = Int(sn_recorder_frames(recorder))
-            func track(_ t: Int32) -> [Float] { Array(UnsafeBufferPointer(start: sn_recorder_track(recorder, t), count: n)) }
-            return (track(0), track(1))
+            return all.map { l in
+                let n = Int(sn_recorder_frames(l.recorder))
+                func track(_ t: Int32) -> [Float] { Array(UnsafeBufferPointer(start: sn_recorder_track(l.recorder, t), count: n)) }
+                return Recording(original: track(0), played: track(1), rate: l.rate, stream: l.stream)
+            }
         }
     }
 
@@ -266,15 +293,15 @@ final class LatencyTest: @unchecked Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         var lines = ["SONORA latency report", "Version \(version) · \(Date().formatted(date: .abbreviated, time: .shortened))", "Mac \(sysctl("hw.model")), \(sysctl("machdep.cpu.brand_string")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                      "Output \(d.name) (\(d.transport.name)), \(f(d.sampleRate / 1000)) kHz, reported device latency \(d.latencyFrames) frames", "Other apps were playing sound: \(otherSound ? "yes" : "no")", "",
-                     "Heard: delay SONORA adds, measured in the audio\(results.contains { $0.usedFrames > 0 && !$0.exact } ? ". Rows marked ~ can be off by some buffers, so the larger of heard and planned counts" : ", exact to the frame"). Planned: the same delay according to macOS. Damaged: pieces of 64 frames that differ from the original.", ""]
-        lines.append([pad("Route", 9), pad("Buffer", 12), pad("Heard ms", 22), pad("Planned ms", 12), pad("Span frames", 16), pad("Gaps", 6), pad("Late", 6), pad("Damaged", 14), pad("Load avg/peak", 16), "Result"].joined())
+                     "Heard: delay SONORA adds, measured in the audio\(results.contains { $0.usedFrames > 0 && !$0.exact } ? ". Rows marked ~ can be off by some buffers, so the larger of heard and planned counts" : ", exact to the frame"). Planned: the same delay according to macOS. Damaged: pieces of 64 frames that differ from the original. Lost: how often SONORA stopped receiving the sound and reconnected.", ""]
+        lines.append([pad("Route", 9), pad("Buffer", 12), pad("Heard ms", 22), pad("Planned ms", 12), pad("Span frames", 16), pad("Gaps", 6), pad("Late", 6), pad("Lost", 6), pad("Damaged", 14), pad("Load avg/peak", 16), "Result"].joined())
         for r in results {
             var row = pad(r.setup.route.rawValue, 9) + pad(r.usedFrames == 0 || r.usedFrames == r.setup.frames ? "\(r.setup.frames)" : "\(r.setup.frames) → \(r.usedFrames)", 12)
             if r.usedFrames > 0 {
                 row += pad("\(r.exact ? "" : "~")\(f(r.heardMs)) (\(f(r.heardMin))–\(f(r.heardMax)))", 22) + pad(f(r.scheduledMs), 12) + pad("\(f(r.spanMin, 0))–\(f(r.spanMax, 0))", 16)
-                row += pad("\(r.gaps)", 6) + pad("\(r.overruns)", 6) + pad("\(r.damaged) of \(r.compared)", 14) + pad("\(f(r.load * 100)) / \(f(r.peakLoad * 100)) %", 16)
+                row += pad("\(r.gaps)", 6) + pad("\(r.overruns)", 6) + pad("\(r.losses)", 6) + pad("\(r.damaged) of \(r.compared)", 14) + pad("\(f(r.load * 100)) / \(f(r.peakLoad * 100)) %", 16)
             }
-            lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")))
+            lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")) + (r.stutter.map { "; after a stutter of the player \($0)" } ?? ""))
         }
         lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.delayMs)) ms added by SONORA" } ?? "No setup ran cleanly.", "", "Values reported by macOS, in frames"]
         lines += results.filter { !$0.hardware.isEmpty }.map { "\($0.setup.route.rawValue) \($0.setup.frames): \($0.hardware)" }

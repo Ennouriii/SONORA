@@ -40,6 +40,7 @@ struct SNIO {
     std::atomic<uint32_t> gaps{0}, overruns{0};
     std::atomic<float> load{0}, peak{0}, span{0}, spanMin{0}, spanMax{0};
     std::atomic<int32_t> frames{0}, inputs{0}, tapChannels{0};
+    std::atomic<double> energy{0};
 };
 
 SNIO *sn_io_create(SNKernel *kernel) {
@@ -55,6 +56,7 @@ void sn_io_layout_set_source(SNIOLayout *l, int tap, int source) { if (tap >= 0 
 uint64_t sn_io_callback_count(const SNIO *io) { return io->callbacks.load(std::memory_order_relaxed); }
 float sn_io_span(const SNIO *io) { return io->span.load(std::memory_order_relaxed); }
 uint32_t sn_io_faults(const SNIO *io) { return io->gaps.load(std::memory_order_relaxed) + io->overruns.load(std::memory_order_relaxed); }
+double sn_io_energy(const SNIO *io) { return io->energy.load(std::memory_order_relaxed); }
 void sn_io_read_stats(SNIO *io, SNIOStats *o) {
     o->callbacks = io->callbacks; o->discontinuities = io->gaps; o->overruns = io->overruns;
     o->load = io->load; o->peakLoad = io->peak.exchange(0);
@@ -93,6 +95,17 @@ int collect(SNIO *io, const AudioBufferList *in, int frames, SNSourceBuffer *sou
         if (t == 0) io->tapChannels.store(ch, std::memory_order_relaxed);
     }
     return count;
+}
+
+/// Energy of all sources together. There is one writer, so load and store are enough.
+void meter(std::atomic<double> &total, const SNSourceBuffer *sources, int count, int frames) {
+    double sum = 0;
+    for (int i = 0; i < frames; ++i) {
+        float mid = 0;
+        for (int s = 0; s < count; ++s) mid += sources[s].left[i * sources[s].stride] + sources[s].right[i * sources[s].stride];
+        sum += (double)(0.25f * mid * mid);
+    }
+    total.store(total.load(std::memory_order_relaxed) + sum, std::memory_order_relaxed);
 }
 
 struct Outputs {
@@ -151,6 +164,7 @@ OSStatus sn_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList
     if (frames <= 0) return noErr;
     SNSourceBuffer sources[SN_MAX_SOURCES];
     const int count = collect(io, in, frames, sources);
+    meter(io->energy, sources, count, frames);
     render(io, sources, count, Outputs(io->layout, out), 0, frames);
     if (inTime && outTime && (inTime->mFlags & outTime->mFlags & kAudioTimeStampHostTimeValid)) noteSpan(io, (double)(int64_t)(outTime->mHostTime - inTime->mHostTime) * io->ticksToSeconds);
     finish(io, started, outTime, frames, in ? in->mNumberBuffers : 0, true);
@@ -164,6 +178,8 @@ OSStatus sn_io_capture_proc(AudioObjectID, const AudioTimeStamp *, const AudioBu
     if (!in || in->mNumberBuffers <= first || !in->mBuffers[first].mNumberChannels) return noErr;
     const int frames = std::min((int)(in->mBuffers[first].mDataByteSize / (in->mBuffers[first].mNumberChannels * sizeof(float))), (int)Bridge::kFrames / 2);
     if (frames <= 0) return noErr;
+    SNSourceBuffer sources[SN_MAX_SOURCES];
+    meter(io->energy, sources, collect(io, in, frames, sources), frames);
     const uint64_t w = br.written.load(std::memory_order_relaxed);
     for (int t = 0; t < io->layout.tapCount && t < SN_MAX_SOURCES; ++t) {
         float *to = br.tap(t); const auto index = first + (UInt32)t;
@@ -221,6 +237,24 @@ OSStatus sn_io_play_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffe
         }
     }
     finish(io, started, outTime, frames, (UInt32)io->layout.tapCount, progressed);
+    return noErr;
+}
+
+// MARK: Meter
+
+struct SNMeter { int buffer; std::atomic<double> energy{0}; };
+SNMeter *sn_meter_create(int buffer) { auto *m = new SNMeter(); m->buffer = std::max(buffer, 0); return m; }
+void sn_meter_destroy(SNMeter *m) { delete m; }
+double sn_meter_energy(const SNMeter *m) { return m->energy.load(std::memory_order_relaxed); }
+OSStatus sn_meter_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *, AudioBufferList *, const AudioTimeStamp *, void *client) {
+    auto *m = static_cast<SNMeter *>(client);
+    if (!in || in->mNumberBuffers <= (UInt32)m->buffer) return noErr;
+    const AudioBuffer &b = in->mBuffers[m->buffer];
+    const int ch = (int)b.mNumberChannels;
+    if (!b.mData || ch < 1) return noErr;
+    const float *d = static_cast<const float *>(b.mData);
+    const SNSourceBuffer s = {d, ch > 1 ? d + 1 : d, ch, 0};
+    meter(m->energy, &s, 1, (int)(b.mDataByteSize / ((UInt32)ch * sizeof(float))));
     return noErr;
 }
 

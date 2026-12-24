@@ -160,7 +160,7 @@ jobs:
         timeout-minutes: 12
         run: |
           set -o pipefail
-          PROBE=1 ONLY=testI_Probe scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
+          ONLY="testI_AppThatStuttersIsNotLost testH_DirectRouteOverTime testF_ShortRoutes testG_LatencyTest" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
 
       - name: The app itself
         timeout-minutes: 8

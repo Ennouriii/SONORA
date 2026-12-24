@@ -11,6 +11,8 @@ struct TapPlan: Equatable {
     var only: [AudioObjectID]?                  // capture nothing but these processes (latency test)
     var globalExclusions: [AudioObjectID] { Array(Set(excluded + apps.flatMap(\.processes))).sorted() }
     func globalTarget(own: AudioObjectID) -> ProcessTap.Target { only.map { .only($0) } ?? .everythingExcept([own] + globalExclusions) }
+    /// Everything that is captured at all, by whichever tap.
+    func guardTarget(own: AudioObjectID) -> ProcessTap.Target { only.map { .only($0) } ?? .everythingExcept([own] + excluded.sorted()) }
     /// Plans with the same shape can be applied to running taps without rebuilding the device.
     func sameShape(as other: TapPlan) -> Bool { apps.map(\.key) == other.apps.map(\.key) && apps.map(\.source) == other.apps.map(\.source) }
 }

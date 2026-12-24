@@ -42,6 +42,8 @@ uint64_t sn_io_callback_count(const SNIO *io);
 float sn_io_span(const SNIO *io);
 /// Gaps and overruns since the engine was created.
 uint32_t sn_io_faults(const SNIO *io);
+/// Sum of the squares of everything received, as (left + right) / 2. Only ever grows.
+double sn_io_energy(const SNIO *io);
 
 OSStatus sn_io_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
                     AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
@@ -51,6 +53,14 @@ OSStatus sn_io_capture_proc(AudioObjectID device, const AudioTimeStamp *now, con
                             AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
 OSStatus sn_io_play_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
                          AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
+
+/// The same sum for the first tap of any other device. See SoundGuard.swift.
+typedef struct SNMeter SNMeter;
+SNMeter *sn_meter_create(int buffer);
+void sn_meter_destroy(SNMeter *meter);
+double sn_meter_energy(const SNMeter *meter);
+OSStatus sn_meter_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
+                       AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
 
 /// Keeps the first channel of up to four taps in memory, for the latency test. Nothing is written to disk.
 typedef struct SNRecorder SNRecorder;

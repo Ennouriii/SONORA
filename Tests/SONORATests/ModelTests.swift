@@ -134,6 +134,24 @@ final class ModelTests: XCTestCase {
             XCTAssertEqual(Set(r.delays).count, 1, "\(capture)/\(play): \(r.delays)"); XCTAssertEqual(r.damaged, 0, "\(capture)/\(play)"); XCTAssertGreaterThan(r.compared, 500)
         }
     }
+    /// Feeds energies in steps of 0.1 s. `levels` gives the power that was heard and the power of the reference at a time.
+    private func alarms(_ seconds: Double, late: Double = 0.06, _ power: (Double) -> (heard: Double, reference: Double)) -> [Double] {
+        var d = LossDetector(), heard = 0.0, reference = 0.0, found: [Double] = []
+        for step in 0..<Int(seconds * 1000) {
+            let t = Double(step) / 1000; heard += power(t).heard / 1000; reference += t < late ? 0 : power(t - late).reference / 1000
+            if step % 100 == 0, d.add(time: t, heard: heard, reference: reference) { found.append(t); d.reset() }
+        }
+        return found
+    }
+    func testMissingSoundIsNoticed() throws {
+        XCTAssertEqual(alarms(20) { _ in (0.01, 0.01) }, [], "steady sound")
+        for late in [0, 0.06, 0.1] { for length in [0.05, 0.13, 0.4, 0.7] { XCTAssertEqual(alarms(20, late: late) { t in let p = t.truncatingRemainder(dividingBy: 0.77) < length ? 0.02 : 0; return (p, p) }, [], "pulses of \(length) s, \(late) s late") } }
+        XCTAssertEqual(alarms(20) { t in t > 9 && t < 9.4 ? (0, 0) : (0.01, 0.01) }, [], "the app itself stutters")
+        XCTAssertEqual(alarms(20) { _ in (0, 1e-9) }, [], "too quiet to matter"); XCTAssertEqual(alarms(20) { _ in (0, 0) }, [])
+        let all = try XCTUnwrap(alarms(20) { t in (t > 9 ? 0 : 0.01, 0.01) }.first); XCTAssertEqual(all, 9.6, accuracy: 0.25, "everything goes missing")
+        let half = try XCTUnwrap(alarms(20) { t in (t > 9 ? 0.005 : 0.01, 0.01) }.first); XCTAssertEqual(half, 11, accuracy: 0.4, "one of two equal apps goes missing")
+        let quiet = try XCTUnwrap(alarms(20) { t in let loud = t < 12 ? 0.01 : 0; return (t > 9 ? loud : loud + 0.0001, loud + 0.0001) }.first); XCTAssertEqual(quiet, 12.7, accuracy: 0.35, "a quiet app is noticed as soon as the loud one pauses")
+    }
     func testHeadphoneSearch() {
         let all = HeadphoneDatabase.bundled.profiles; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
         let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
