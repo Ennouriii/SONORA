@@ -41,7 +41,7 @@ final class ModelTests: XCTestCase {
         let store = ConfigurationStore(folder: folder); XCTAssertEqual(store.load().1, .fresh); var c = Configuration()
         c.sound.eq.update(3, channel: .left) { $0 = EQBand(frequency: 333, gain: -7.5, q: 2.25, enabled: false) }; c.master.gain = -8; c.apps["com.spotify.client"] = .init(name: "Spotify", gain: -6, processing: .preset, presetID: c.presets[3].id)
         c.deviceProfiles["uid"] = .init(name: "DAC", transport: "usb", sound: c.sound, gain: -3, savedAt: Date(timeIntervalSince1970: 1000)); c.rules = [.init(trigger: .appRunning(bundleID: "us.zoom.xos", name: "Zoom"), presetID: c.presets[10].id), .init(trigger: .outputType(.bluetooth), presetID: c.presets[1].id)]
-        c.headphones = [.init(name: "X", source: "Y", preamp: -3, filters: [.init(kind: .lowShelf, frequency: 105, gain: 4, q: 0.7)])]; c.plugins = [.init(name: "P", manufacturer: "M", type: 1, subType: 2, manufacturerCode: 3, state: Data([1, 2]))]
+        c.headphones = [.init(name: "X", source: "Y", preamp: -3, filters: [.init(kind: .lowShelf, frequency: 105, gain: 4, q: 0.7)])]; c.headphoneByOutput = ["uid": .init(enabled: true, profileID: c.headphones[0].id), "other": .init()]; c.sound.apply(c.presets[11])
         store.saveNow(c); let (back, outcome) = ConfigurationStore(folder: folder).load(); XCTAssertEqual(outcome, .loaded); XCTAssertEqual(back, c)
     }
     func testMigrationFromVersionOneMakesABackup() throws {
@@ -62,7 +62,65 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try AutoEQParser.parse(AutoEQParser.export(p), name: "Test").filters, p.filters)
         for bad in ["", "GraphicEQ: 20 -5; 21 -4", "Filter 1: ON XX Fc 1 Hz Gain 1 dB", "Filter 1: ON PK Fc 99999 Hz Gain 1 dB Q 1"] { XCTAssertThrowsError(try AutoEQParser.parse(bad, name: "x"), bad) }
     }
-    func testBundledHeadphones() { let db = HeadphoneDatabase.bundled; XCTAssertGreaterThanOrEqual(db.profiles.count, 60); XCTAssertTrue(db.license.contains("MIT")); XCTAssertTrue(db.profiles.allSatisfy { !$0.filters.isEmpty && $0.filters.count <= 32 && $0.source.contains("oratory1990") }) }
+    func testBundledHeadphones() throws {
+        let db = HeadphoneDatabase.bundled; XCTAssertGreaterThan(db.models.count, 6000); XCTAssertEqual(Set(db.models.map(\.id)).count, db.models.count); XCTAssertTrue(db.license.contains("MIT")); XCTAssertTrue(db.license.contains("Jaakko Pasanen"))
+        for m in db.models { let p = try XCTUnwrap(db.profile(m.id), m.name); XCTAssertEqual(p.filters.count, 10, m.name); XCTAssertTrue(p.preamp <= 0 && p.preamp > -30, m.name); XCTAssertTrue(p.filters.allSatisfy { (10...24000).contains($0.frequency) && abs($0.gain) <= 30 && $0.q > 0 }, m.name); XCTAssertFalse(m.source.isEmpty, m.name) }
+        // Settings refer to a model by its ID, so it has to stay the same in every version.
+        let hd650 = try XCTUnwrap(db.models.first { $0.name == "Sennheiser HD 650" }); XCTAssertEqual(HeadphoneDatabase.bundled.profile(hd650.id)?.name, "Sennheiser HD 650"); XCTAssertNil(db.profile(UUID()))
+    }
+
+    // MARK: Presets, effects and headphones stay apart
+
+    func testPresetsLeaveOwnEffectsAndHeadphonesAlone() throws {
+        func preset(_ key: String) throws -> Preset { try XCTUnwrap(FactoryPresets.all.first { $0.factoryKey == key }) }
+        var s = SoundProfile(); s.headphone = .init(enabled: true, profileID: UUID()); s.channels.balance = 0.3; let headphone = s.headphone
+        s.edit(effects: { var fx = s.allEffects; fx.bass.enabled = true; fx.bass.gain = 7; return fx }()); XCTAssertEqual(s.allEffects.activeNames, ["Bass Boost"]); let own = s.effects
+        for p in FactoryPresets.all { s.apply(p); XCTAssertEqual(s.headphone, headphone, p.name); XCTAssertEqual(s.effects, own, p.name); XCTAssertTrue(s.allEffects.bass.enabled, p.name); XCTAssertEqual(s.channels.balance, 0.3, p.name); XCTAssertTrue(s.matches(p), p.name) }
+        // What a preset brings along is heard while it is active and the equalizer is on, and then goes away again.
+        s.apply(try preset("podcast")); XCTAssertTrue(s.allEffects.voice.enabled && s.allEffects.compressor.enabled && s.allEffects.bass.enabled)
+        s.eq.enabled = false; XCTAssertEqual(s.allEffects, own); XCTAssertEqual(s.headphone, headphone); s.eq.enabled = true; XCTAssertTrue(s.allEffects.voice.enabled)
+        s.apply(try preset("gaming")); XCTAssertTrue(s.allSpatial.enabled); XCTAssertFalse(s.allEffects.voice.enabled); XCTAssertFalse(s.spatial.enabled)
+        s.apply(try preset("jazz")); XCTAssertFalse(s.allSpatial.enabled); XCTAssertEqual(s.allEffects, own)
+        // An effect of the preset that the user changes becomes the user's own and stays.
+        s.apply(try preset("podcast")); s.edit(effects: { var fx = s.allEffects; fx.voice.presence = 4; return fx }()); XCTAssertFalse(s.matches(try preset("podcast")))
+        s.apply(try preset("jazz")); XCTAssertTrue(s.allEffects.voice.enabled); XCTAssertEqual(s.allEffects.voice.presence, 4); XCTAssertFalse(s.allEffects.compressor.enabled)
+        // Choosing a preset is an instruction to hear it.
+        s.eq.enabled = false; s.apply(try preset("rock")); XCTAssertTrue(s.eq.enabled)
+    }
+    @MainActor func testChoosingPresetsInTheApp() throws {
+        let m = AppModel(store: ConfigurationStore(folder: folder)); func id(_ key: String) throws -> UUID { try XCTUnwrap(m.presets.first { $0.factoryKey == key }?.id) }
+        let headphone = HeadphoneSelection(enabled: true, profileID: HeadphoneDatabase.bundled.models[100].id); m.sound.headphone = headphone; m.effects.treble.enabled = true
+        for p in m.presets { m.applyPreset(p.id); XCTAssertEqual(m.sound.headphone, headphone, p.name); XCTAssertTrue(m.effects.treble.enabled, p.name); XCTAssertFalse(m.isPresetModified, p.name) }
+        XCTAssertEqual(m.selectedHeadphone?.name, HeadphoneDatabase.bundled.models[100].name)
+        m.applyPreset(try id("podcast")); XCTAssertEqual(Set(m.effectsFromPreset), ["Voice", "Compressor"])
+        m.effects.compressor.enabled = false; XCTAssertTrue(m.isPresetModified); XCTAssertEqual(m.effectsFromPreset, ["Voice"])
+        // A preset of one's own holds everything that is heard, except the headphone correction.
+        m.saveAsPreset("Mine"); XCTAssertFalse(m.isPresetModified); m.applyPreset(try id("flat")); m.effects.treble.enabled = false; XCTAssertEqual(m.effects.activeNames, [])
+        m.applyPreset(try XCTUnwrap(m.presets.first { $0.name == "Mine" }?.id)); XCTAssertEqual(Set(m.effects.activeNames), ["Voice", "Treble"]); XCTAssertEqual(m.sound.headphone, headphone)
+    }
+    /// Before version 1.1.1 a preset wrote its effects over the user's own.
+    func testMigrationTakesPresetEffectsApart() throws {
+        let store = ConfigurationStore(folder: folder); var c = Configuration(); let podcast = try XCTUnwrap(c.presets.first { $0.factoryKey == "podcast" })
+        c.sound.eq = podcast.eq; c.sound.effects = try XCTUnwrap(podcast.effects); c.sound.effects.bass.enabled = true; c.activePresetID = podcast.id
+        c.deviceProfiles["x"] = .init(name: "X", transport: "usb", sound: c.sound, gain: 0, savedAt: Date(timeIntervalSince1970: 1000)); store.saveNow(c)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.file)) as? [String: Any]); old["schemaVersion"] = 2; old["headphoneByOutput"] = nil; old["plugins"] = [["name": "P", "manufacturer": "M"]]
+        try JSONSerialization.data(withJSONObject: old).write(to: store.file)
+        let (new, outcome) = store.load(); XCTAssertEqual(outcome, .migrated(from: 2)); XCTAssertEqual(new.sound.effects.activeNames, ["Bass Boost"]); XCTAssertEqual(new.sound.allEffects, c.sound.effects, "it sounds as before"); XCTAssertTrue(new.sound.matches(podcast))
+        XCTAssertEqual(new.deviceProfiles["x"]?.sound.effects.activeNames, ["Bass Boost"]); XCTAssertEqual(new.deviceProfiles["x"]?.sound.allEffects, c.sound.effects); XCTAssertEqual(store.availableBackups().filter { $0.lastPathComponent.contains("schema-v2") }.count, 1)
+        store.saveNow(new); XCTAssertEqual(store.load().1, .loaded); XCTAssertEqual(store.load().0, new)
+    }
+    func testSettingsMoveOverFromTheOldName() throws {
+        let previous = folder.appendingPathComponent("SONORA"), next = folder.appendingPathComponent("SawTone"), old = ConfigurationStore(folder: previous)
+        var c = Configuration(); c.master.gain = -4; c.settings.latencySetups["speakers"] = .init(route: .stream, frames: 32); c.presets.append(Preset(name: "Mine", eq: EQSettings())); old.saveNow(c); try Data([1, 2, 3]).write(to: old.impulses.appendingPathComponent("room.wav"))
+        let new = ConfigurationStore(folder: next, previous: previous); XCTAssertTrue(new.movedIn); XCTAssertEqual(new.load().0, c); XCTAssertEqual(try Data(contentsOf: new.impulses.appendingPathComponent("room.wav")).count, 3); XCTAssertTrue(FileManager.default.fileExists(atPath: old.file.path), "the old folder stays")
+        // Only once: from then on the new folder counts.
+        c.master.gain = -20; old.saveNow(c); let again = ConfigurationStore(folder: next, previous: previous); XCTAssertFalse(again.movedIn); XCTAssertEqual(again.load().0.master.gain, -4)
+        XCTAssertFalse(ConfigurationStore(folder: folder.appendingPathComponent("fresh"), previous: folder.appendingPathComponent("nothing")).movedIn)
+    }
+    func testPresetFilesFromTheOldNameOpen() throws {
+        let text = String(decoding: try PresetLibrary.export([Preset(name: "Mine", eq: EQSettings(gains: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))]), as: UTF8.self); XCTAssertTrue(text.contains("sawtone-presets"))
+        let old = text.replacingOccurrences(of: "sawtone-presets", with: "sonora-presets"); XCTAssertEqual(try PresetLibrary.importing(Data(old.utf8), into: []).first?.eq.left.map(\.gain), (1...10).map(Double.init))
+    }
 
     func testAutomationHasOneWinner() {
         let a = UUID(), b = UUID(); var rules: [AutomationRule] = [.init(trigger: .appRunning(bundleID: "zoom", name: "Zoom"), presetID: a), .init(trigger: .outputType(.bluetooth), presetID: b), .init(trigger: .outputDevice(uid: "x", name: "X"), presetID: a)]
@@ -158,6 +216,8 @@ final class ModelTests: XCTestCase {
             let r = alarms(60, share: { $0 > 20 ? share : 1 }) { $0 > 20 && $0 < 20.2 ? 0 : 0.0025 }.found
             XCTAssertEqual(r.count, 1, "\(share) of the sound is left"); XCTAssertLessThan(try XCTUnwrap(r.first), 20 + limit, "\(share) of the sound is left")
         }
+        // A gap that is over again needs no repair, which would be another click.
+        for gap in [0.2, 0.5, 0.8] { for left in [0.0, 0.5] { for k in 0..<6 { let start = 20 + Double(k) * 0.26; XCTAssertEqual(alarms(40, share: { $0 > start && $0 < start + gap ? left : 1 }) { _ in 0.0025 }.found, [], "\(gap) s with \(left) left, from \(start) s") } } }
         func mixed(_ t: Double) -> Double {
             if t < 8 { return Int(t * 10) % 7 < 2 ? 0.005 : 0 }
             if t < 12.4 { return 0.00125 }
@@ -179,7 +239,8 @@ final class ModelTests: XCTestCase {
         }
     }
     func testHeadphoneSearch() {
-        let all = HeadphoneDatabase.bundled.profiles; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
+        let all = HeadphoneDatabase.bundled.models; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
+        XCTAssertTrue(HeadphoneList.matches(all, "7506 sony").contains { $0.name == "Sony MDR-7506" }, "any order")
         let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
     }
     func testMeasuredSetupIsUsedOnItsDeviceOnly() {

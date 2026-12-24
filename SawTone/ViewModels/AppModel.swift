@@ -493,7 +493,8 @@ final class AppModel {
         presets = c.presets; headphones = c.headphones; sound = c.sound; master = c.master; bypass = c.bypass; activePresetID = c.activePresetID
         deviceProfiles = c.deviceProfiles; appSettings = c.apps; rules = c.rules; settings = c.settings
         headphoneByOutput = c.headphoneByOutput
-        if let choice = currentOutput.flatMap({ headphoneByOutput[$0.key] }) { sound.headphone = choice }
+        guard let key = currentOutput?.key else { return }
+        if let choice = headphoneByOutput[key] { sound.headphone = choice } else { headphoneByOutput[key] = sound.headphone }
     }
     func open(_ types: [UTType], multiple: Bool = false) -> [URL] {
         let panel = NSOpenPanel(); panel.allowedContentTypes = types; panel.allowsMultipleSelection = multiple; panel.canChooseDirectories = false

@@ -23,6 +23,6 @@ for _ in $(seq 330); do kill -0 $PID 2>/dev/null || break; sleep 1; done
 if kill -0 $PID 2>/dev/null; then echo "still running after 330 s"; sample $PID 2 -mayDie | head -60; kill -9 $PID; fi
 ls -la "$1"
 grep MEASURED /tmp/shots.txt; cp "$1/latency-report.txt" "$(dirname "$1")/" 2>/dev/null
-for f in "$1"/*.png; do sips -Z 1400 "$f" >/dev/null 2>&1; done; ls ~/Library/Logs/DiagnosticReports 2>/dev/null
+sips -Z 1400 "$1/desktop.png" >/dev/null 2>&1; ls ~/Library/Logs/DiagnosticReports 2>/dev/null
 CR=$(ls -t ~/Library/Logs/DiagnosticReports/SawTone* 2>/dev/null | head -1); [[ -n "$CR" ]] && head -c 6000 "$CR"
 exit 0

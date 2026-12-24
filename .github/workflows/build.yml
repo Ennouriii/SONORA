@@ -1,4 +1,4 @@
-name: Build EQ Mac
+name: Build and test SawTone
 
 on:
   workflow_dispatch:
@@ -22,7 +22,6 @@ permissions:
 jobs:
   build:
     name: Build macOS Application
-    if: "!contains(github.event.head_commit.message, '[probe]')"
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -73,7 +72,7 @@ jobs:
           scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
 
       - name: Screenshots
-        timeout-minutes: 7
+        timeout-minutes: 9
         if: always() && hashFiles('build/dd/Build/Products/Debug/SawTone.app/Contents/Info.plist') != ''
         run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
@@ -120,7 +119,7 @@ jobs:
           scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
 
       - name: Screenshots
-        timeout-minutes: 8
+        timeout-minutes: 11
         if: always()
         run: |
           mkdir -p "$OUT/shots"
@@ -130,46 +129,6 @@ jobs:
           { /tmp/ci-allow "the packaged app"; } 2>&1 | tee "$OUT/permission.txt"
           (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SawTone; sleep 1
           scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
-
-      - name: Publish report
-        if: always()
-        run: scripts/ci-report.sh "$OUT"
-
-  probe:      # one experiment on macOS 26, without the full run: put [probe] in the commit message, and [audio] to skip the app itself
-    name: Probe on ${{ matrix.os }}
-    if: "contains(github.event.head_commit.message, '[probe]')"
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-26, macos-15] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    env:
-      GH_TOKEN: ${{ github.token }}
-      OUT: ${{ github.workspace }}/build/ci
-      REPORT: SawTone probe ${{ matrix.os }}
-
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Compile tests
-        run: |
-          set -o pipefail
-          mkdir -p "$OUT"; sw_vers > "$OUT/versions.txt"
-          xcodebuild build-for-testing -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
-
-      - name: Experiment
-        timeout-minutes: 12
-        run: |
-          set -o pipefail
-          ONLY="testI_AppThatStuttersIsNotLost testH_DirectRouteOverTime testF_ShortRoutes testG_LatencyTest" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
-
-      - name: The app itself
-        timeout-minutes: 8
-        if: "!contains(github.event.head_commit.message, '[audio]')"
-        run: |
-          swiftc -O scripts/ci-allow.swift -o /tmp/ci-allow
-          mkdir -p "$OUT/shots"; scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
 
       - name: Publish report
         if: always()

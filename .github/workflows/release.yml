@@ -24,7 +24,8 @@ jobs:
       - name: Create the release
         run: |
           set -euo pipefail
-          DMG=$(ls release/SawTone-*.dmg | sort -V | tail -1); VERSION=$(basename "$DMG" .dmg); VERSION=${VERSION#SawTone-}; SUM=$(sha256sum "$DMG" | cut -d' ' -f1)
+          DMG=$(find release -name 'SawTone-*.dmg' | sort -V | tail -1); [[ -n "$DMG" ]] || { echo "nothing to publish"; exit 0; }
+          VERSION=$(basename "$DMG" .dmg); VERSION=${VERSION#SawTone-}; SUM=$(sha256sum "$DMG" | cut -d' ' -f1)
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION is already published"; exit 0; fi
           grep -q "$SUM" docs/STATUS.md || { echo "The DMG is not the tested one listed in docs/STATUS.md"; exit 1; }
           cat > notes.md <<NOTES

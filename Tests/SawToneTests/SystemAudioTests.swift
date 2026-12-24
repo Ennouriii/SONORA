@@ -199,23 +199,22 @@ final class SystemAudioTests: XCTestCase {
     /// must not react to sound that merely starts and stops. See SoundGuard.swift.
     func testI_AppThatStuttersIsNotLost() throws {
         func cpuTime() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
-        executionTimeAllowance = 400; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
+        executionTimeAllowance = 400
         let one = try tone(1000, 0.05, seconds: 60), two = try tone(3000, 0.05, seconds: 60), pulses = try file("pulses.wav", seconds: 60) { i in (i / 4800) % 7 < 2 ? 0.1 * Float(sin(2 * .pi * 500 * Double(i) / 48000)) : 0 }
         for (route, frames) in [(CaptureRoute.stream, 128), (.split, 128), (.mix, 128), (.mix, 512)] {
             players.forEach { $0.terminate() }; players = []; try play(pulses); apply()
             // The engine counts on from one round to the next.
             let start = engine.currentInfo(), known = engine.missingSound().count; startActive(.init(bufferFrames: frames, route: route)); let c0 = cpuTime(); Thread.sleep(forTimeInterval: 8); let cpu = (cpuTime() - c0) / 8 * 100, listens = engine.currentInfo().checks - start.checks, pulsing = engine.currentInfo().losses - start.losses
             let short = try tone(800, 0.05, seconds: 1.3); for _ in 0..<4 { try play(short); Thread.sleep(forTimeInterval: 1) }; let starting = engine.currentInfo().losses - start.losses - pulsing
-            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier, tape = Tape(), ready = expectation(description: "insert")
-            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
+            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier; st_kernel_set_analyzer_enabled(engine.kernel, true)
             /// Both tones over the last 0.25 s.
-            func heard() -> Bool { let n = tape.n, x = (12000..<Tape.size).map { tape.data[(n + $0) % Tape.size] }; return [1000.0, 3000].allSatisfy { abs(level(x, $0, rate: 48000, reference: 0.05, from: 0)) < 1 } }
+            func heard() -> Bool { var l = [Float](repeating: 0, count: 12000), r = l; return st_kernel_copy_analyzer(engine.kernel, true, &l, &r, 12000) && [1000.0, 3000].allSatisfy { abs(level(l, $0, rate: 48000, reference: 0.05, from: 0)) < 1 } }
             Thread.sleep(forTimeInterval: 1); let before = engine.currentInfo(); var times: [String] = []
             for ms in [50, 200, 400, 200] {
                 kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); let began = Date(); Thread.sleep(forTimeInterval: 0.3)
                 wait("\(route) \(frames): both apps are heard after \(ms) ms", 20) { heard() }; times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
             }
-            let after = engine.currentInfo(), gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow()
+            let after = engine.currentInfo(); st_kernel_set_analyzer_enabled(engine.kernel, false); engine.stopNow()
             print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400, 200 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms: \(pulsing) with pulsing sound, \(starting) while apps start and stop; pulsing sound: \(listens) checks in 8 s, engine CPU \(String(format: "%.1f", cpu)) %")
             // With a single app, a real loss is a total one. A virtual Mac also causes those by itself now and then.
             let found = engine.missingSound().dropFirst(known); for m in found { print("MEASURED missing sound | \(m.text)") }
@@ -250,16 +249,6 @@ final class SystemAudioTests: XCTestCase {
         if let clean = r.results.first(where: { $0.setup.route == .mix && $0.isStable }) { XCTAssertEqual(clean.heardMs, clean.scheduledMs, accuracy: 15, "heard and planned delay agree") } else { print("MEASURED latency test: no clean recording on the standard route") }
     }
     private final class Outcome: @unchecked Sendable { var report: LatencyTest.Report?; var problem: String? }
-
-    func testB_AudioUnitHosting() throws {
-        let a = try play(tone(1000)); apply(); startActive(); let ears = try listen([a, own()]); func gain() -> Double { let l = ears.levels(1000); return l[1] - l[0] }
-        let d = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_LowPassFilter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0), ready = expectation(description: "load"); var unit: AVAudioUnit?
-        AVAudioUnit.instantiate(with: d) { u, _ in unit = u; ready.fulfill() }; wait(for: [ready], timeout: 10); let au = try XCTUnwrap(unit).audioUnit; var status: OSStatus = 0
-        var node: OpaquePointer? = try XCTUnwrap(st_plugin_node_create(au, engine.currentInfo().sampleRate, 4096, &status)); AudioUnitSetParameter(au, kLowPassParam_CutoffFrequency, kAudioUnitScope_Global, 0, 100, 0)
-        let chain = withUnsafePointer(to: &node) { st_plugin_chain_create($0, 1) }, installed = expectation(description: "installed"); engine.setInsert(st_plugin_chain_render, UnsafeMutableRawPointer(chain)) { installed.fulfill() }; wait(for: [installed], timeout: 3); Thread.sleep(forTimeInterval: 0.4)
-        XCTAssertLessThan(gain(), -20, "the plugin's low-pass must be audible"); XCTAssertEqual(st_plugin_node_take_error(node), noErr); st_plugin_node_set_bypass(node, true); Thread.sleep(forTimeInterval: 0.2); expect(0, "plugin bypass", gain)
-        let gone = expectation(description: "removed"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); Thread.sleep(forTimeInterval: 0.4); st_plugin_chain_destroy(chain); st_plugin_node_destroy(node); expect(0, "plugin removed", gain)
-    }
 
     /// Without sound the engine lets go of the device, so the Mac can sleep, and continues with the next sound.
     func testE_PausesWhenNothingPlaysAndResumes() throws {

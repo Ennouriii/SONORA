@@ -53,9 +53,12 @@ import SwiftUI
         let b = CPUTime.process(), u = CPUTime.threads()
         print("MEASURED debug build, \(name) open: \(String(format: "%.1f", (b - a) / 6 * 100)) % CPU, of that main thread \(String(format: "%.1f", (u.main - t.main) / 6 * 100)) %, audio \(String(format: "%.1f", (u.audio - t.audio) / 6 * 100)) %")
     }
+    /// The whole window with its buttons, twice as large as on this screen, for the README.
     private static func save(_ w: NSWindow, _ folder: String, _ name: String) {
-        guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
-        v.cacheDisplay(in: v.bounds, to: rep)
+        guard let content = w.contentView else { return }
+        let v = content.superview ?? content, size = v.bounds.size
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        rep.size = size; v.cacheDisplay(in: v.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
     }
 }
