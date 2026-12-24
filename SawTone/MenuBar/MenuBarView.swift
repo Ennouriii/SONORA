@@ -21,6 +21,11 @@ struct MenuBarView: View {
             Divider().overlay(Theme.stroke)
             HStack { Text("Equalizer").font(.label); Spacer(); Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(LitSwitch()).controlSize(.small) }
             HStack { Text("Preset").font(.label); Spacer(); PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 160) }
+            HStack {
+                Text("Headphones").font(.label); Spacer()
+                Text(model.selectedHeadphone?.name ?? "None").font(.label).foregroundStyle(Theme.secondary).lineLimit(1)
+                Toggle("Headphone correction", isOn: $model.sound.headphone.enabled).toggleStyle(LitSwitch()).controlSize(.small).disabled(model.selectedHeadphone == nil)
+            }
             HStack { Text("Output").font(.label); Spacer(); Text(model.engineInfo.device?.name ?? model.systemDefaultDevice?.name ?? "None").font(.label).foregroundStyle(Theme.secondary).lineLimit(1) }
             Divider().overlay(Theme.stroke)
             HStack(spacing: 8) {

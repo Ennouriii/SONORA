@@ -27,15 +27,6 @@ struct DeviceProfile: Codable, Hashable {
     var savedAt = Date()
 }
 
-struct PluginRecord: Codable, Hashable, Identifiable {
-    var id = UUID()
-    var name: String
-    var manufacturer: String
-    var type: UInt32, subType: UInt32, manufacturerCode: UInt32
-    var bypassed = false
-    var state: Data?
-}
-
 /// How sound gets from the apps to the output device.
 enum CaptureRoute: String, Codable, CaseIterable, Hashable {
     case mix        // macOS mixes everything for us; capture and playback in one aggregate device
@@ -76,11 +67,12 @@ struct AppSettings: Codable, Hashable {
     var appearance = Appearance.dark
     var shortcuts: [String: Shortcut] = [:]
     var defaultPresetID: UUID?
+    var latencyAsked: [String] = []             // device UIDs for which the offer to set up low latency was answered
     static let bufferSizes = [64, 128, 256, 512, 1024, 2048]
 }
 
 struct Configuration: Codable, Equatable {
-    static let currentVersion = 2
+    static let currentVersion = 3
     var schemaVersion = Configuration.currentVersion
     var sound = SoundProfile()
     var master = MasterSettings()
@@ -92,7 +84,13 @@ struct Configuration: Codable, Equatable {
     var apps: [String: AppMixSettings] = [:]
     var rules: [AutomationRule] = []
     var headphones: [HeadphoneProfile] = []
-    var plugins: [PluginRecord] = []
+    var headphoneByOutput: [String: HeadphoneSelection] = [:]       // by device key
+
+    /// See `SoundProfile.separate`. Device profiles did not store which preset they came from, but its EQ tells.
+    mutating func separatePresetEffects() {
+        if let p = presets.first(where: { $0.id == activePresetID }) { sound.separate(p) }
+        for (key, d) in deviceProfiles { if let p = presets.first(where: { $0.eq == d.sound.eq }) { deviceProfiles[key]?.sound.separate(p) } }
+    }
 }
 
 /// Upgrades raw JSON one schema version at a time.
@@ -100,6 +98,7 @@ struct Configuration: Codable, Equatable {
 /// v1 (pre-release builds): `sound.eq` stored parallel `gains` / `frequencies` arrays with no Q or
 /// per-band enable, and `master.volume` was linear.
 /// v2: ten full band objects per channel; `master.gain` in dB.
+/// v3: effects that came with a preset are kept apart from the user's own (`separatePresetEffects`); plugins are gone.
 enum ConfigurationMigrator {
     static func version(of json: [String: Any]) -> Int { json["schemaVersion"] as? Int ?? 1 }
 

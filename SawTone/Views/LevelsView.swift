@@ -1,22 +1,22 @@
-//  AnalyzerView.swift — full-size spectrum, left and right separately.
+//  LevelsView.swift — output level and the full-size spectrum, left and right separately.
 import SwiftUI
 
-struct AnalyzerView: View {
+struct LevelsView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
         let a = $model.settings.analyzer
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text("Audio Analyzer").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
-                Toggle("Analyzer", isOn: a.enabled).toggleStyle(LitSwitch()).controlSize(.small)
+                Text("Levels").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 legend(Theme.accent, "Left"); legend(Theme.right, "Right"); Text("Dashed: before processing").font(.caption11).foregroundStyle(Theme.tertiary)
             }.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)
             VStack(spacing: 12) {
                 SpectrumPlot().frame(minHeight: 220).clipShape(RoundedRectangle(cornerRadius: 6)).overlay { if let notice { Text(notice).font(.label).foregroundStyle(Theme.secondary) } }
                 HStack(alignment: .top, spacing: 14) {
-                    Panel("Display") {
+                    MasterPanel()
+                    Panel(title: "Spectrum", trailing: { Toggle("Spectrum", isOn: a.enabled).toggleStyle(LitSwitch()).controlSize(.small) }) {
                         HStack { Toggle("After processing", isOn: a.showPost); Toggle("Before processing", isOn: a.showPre); Toggle("Peak hold", isOn: a.peakHold) }.toggleStyle(LitCheckbox()).font(.label)
                         ParameterSlider(label: "Smoothing", value: a.smoothing, range: 0...1, reset: 0.6, step: 0.05, percent: true, labelWidth: 80, format: Format.percent)
                         HStack {
@@ -28,15 +28,11 @@ struct AnalyzerView: View {
                             Text(String(format: "%.1f Hz per bin", model.engineInfo.sampleRate / Double(model.settings.analyzer.fftSize))).font(.readout).foregroundStyle(Theme.tertiary)
                         }
                     }
-                    Panel("Levels") {
-                        Text("Before").font(.caption11).foregroundStyle(Theme.tertiary); LevelMeter(.input, 0); LevelMeter(.input, 1)
-                        Text("After").font(.caption11).foregroundStyle(Theme.tertiary); LevelMeter(.output, 0); LevelMeter(.output, 1)
-                    }
                 }.fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 22).padding(.bottom, 18)
         }
     }
-    private var notice: String? { !model.settings.analyzer.enabled ? "The analyzer is off" : !model.isOn ? "Turn SawTone on to see the live spectrum" : !model.engineInfo.state.isRunning ? "Waiting for the audio engine" : nil }
+    private var notice: String? { !model.settings.analyzer.enabled ? "The spectrum is off" : !model.isOn ? "Turn SawTone on to see the live spectrum" : !model.engineInfo.state.isRunning ? "Waiting for the audio engine" : nil }
     private func legend(_ c: Color, _ t: String) -> some View { HStack(spacing: 5) { RoundedRectangle(cornerRadius: 1).fill(c).frame(width: 14, height: 3); Text(t).font(.caption11).foregroundStyle(Theme.secondary) } }
 }
 

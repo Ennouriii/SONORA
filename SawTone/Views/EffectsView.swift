@@ -4,19 +4,23 @@ import SwiftUI
 struct EffectsView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Page(title: "Audio Effects", actions: { Button("Turn All Off") { for off in EffectsView.switches { model.sound.effects[keyPath: off] = false } }.buttonStyle(QuietButton()).disabled(model.sound.effects.activeNames.isEmpty) }) {
+        let borrowed = model.effectsFromPreset
+        Page(title: "Effects", actions: { Button("Turn All Off") { var fx = model.effects; for part in EffectPart.all { part.turnOff(&fx) }; model.effects = fx }.buttonStyle(QuietButton()).disabled(model.effects.activeNames.isEmpty) }) {
+            if !borrowed.isEmpty, let p = model.activePreset {
+                Label("The preset \(p.name) switched on \(borrowed.formatted(.list(type: .and))). This goes off again with the preset, unless you change it here. Effects you switch on yourself always stay.", systemImage: "info.circle")
+                    .font(.label).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 370), spacing: 14, alignment: .top)], spacing: 14) { ToneCards(); DynamicsCards() }
             ConvolutionPanel()
         }
     }
-    private static let switches: [WritableKeyPath<EffectsSettings, Bool>] = [\.leveler.enabled, \.bass.enabled, \.clarity.enabled, \.treble.enabled, \.loudness.enabled, \.voice.enabled, \.compressor.enabled, \.night.enabled, \.stereo.enabled]
 }
 
 private struct ToneCards: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        let fx = $model.sound.effects
+        let fx = $model.effects
         EffectCard("Automatic Level", "Evens out quiet and loud material. Holds still during pauses.", fx.leveler.enabled) {
             ParameterSlider(label: "Target level", value: fx.leveler.target, range: -36 ... -8, reset: -18, format: Format.db)
             ParameterSlider(label: "Response speed", value: fx.leveler.speed, range: 0...1, reset: 0.4, step: 0.05, percent: true, format: Format.percent)
@@ -48,7 +52,7 @@ private struct DynamicsCards: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        let fx = $model.sound.effects
+        let fx = $model.effects
         EffectCard("Compressor", "Reduces the distance between loud and quiet.", fx.compressor.enabled) {
             ParameterSlider(label: "Threshold", value: fx.compressor.threshold, range: -50...0, reset: -18, format: Format.db)
             ParameterSlider(label: "Ratio", value: fx.compressor.ratio, range: 1...20, reset: 3, step: 0.5, logarithmic: true, format: { String(format: "%.1f : 1", $0) })

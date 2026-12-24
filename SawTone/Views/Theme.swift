@@ -14,6 +14,7 @@ enum Theme {
     static let accent = Color(nsColor: Ink.accent)
     static let onAccent = Color(nsColor: Ink.onAccent)
     static let right = Color(nsColor: Ink.right)     // right channel and "before" traces
+    static let headphones = Color(nsColor: Ink.headphones)     // the headphone correction in the graph
     static let ok = Color(nsColor: Ink.ok)
     static let danger = Color(nsColor: Ink.danger)
 }
@@ -32,6 +33,7 @@ enum Ink {
     static let accent = dynamic(0xF2A541, 0xB9690A)
     static let onAccent = dynamic(0x1A1408, 0xFFFFFF)
     static let right = dynamic(0x62B6C7, 0x1F7F93)
+    static let headphones = dynamic(0xA79BEA, 0x5F4DBE)
     static let ok = dynamic(0x7CC47F, 0x35813A)
     static let danger = dynamic(0xEE6352, 0xC03524)
 

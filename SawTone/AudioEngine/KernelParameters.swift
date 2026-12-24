@@ -33,7 +33,8 @@ enum KernelParameters {
         st_params_init(&p)
         p.bypass = bypass ? 1 : 0
         p.controlInterval = lowCPU ? 64 : (quality == .high ? 16 : quality == .standard ? 32 : 64)
-        p.main = strip(eq: sound.eq, effects: sound.effects, listeningAttenuation: listeningAttenuation)
+        let effects = sound.allEffects
+        p.main = strip(eq: sound.eq, effects: effects, listeningAttenuation: listeningAttenuation)
 
         for s in sources {
             let route: STRoute
@@ -58,9 +59,9 @@ enum KernelParameters {
             }
         }
         p.output.convolutionMix = Float(sound.convolution.mix)
-        let st = sound.effects.stereo
+        let st = effects.stereo
         p.output.stereoEnabled = st.enabled ? 1 : 0; p.output.midGainDb = Float(st.midGain); p.output.sideGainDb = Float(st.sideGain); p.output.monoBassHz = Float(st.monoBass)
-        let sp = sound.spatial
+        let sp = sound.allSpatial
         p.output.spatialEnabled = sp.enabled ? 1 : 0; p.output.speakerMode = sp.listening == .speakers ? 1 : 0
         p.output.width = Float(sp.width); p.output.crossfeed = Float(sp.crossfeed); p.output.surround = Float(sp.surround)
         p.output.ambience = lowCPU ? 0 : Float(sp.ambience)

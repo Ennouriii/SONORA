@@ -86,7 +86,7 @@ struct PreampStrip: View {
 
 @MainActor enum SavePresetPrompt {
     static func run(_ model: AppModel) {
-        guard let name = ask("Save as Preset", "Saves the ten EQ bands together with the current effects and spatial settings.", model.isPresetModified ? "\(model.activePreset?.name ?? "My") edit" : "My preset", "Save") else { return }
+        guard let name = ask("Save as Preset", "Saves the ten EQ bands together with the effects and spatial settings that are on now. The headphone correction is not part of a preset.", model.isPresetModified ? "\(model.activePreset?.name ?? "My") edit" : "My preset", "Save") else { return }
         model.saveAsPreset(name)
     }
     static func ask(_ title: String, _ info: String, _ value: String, _ action: String) -> String? {

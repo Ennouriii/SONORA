@@ -132,11 +132,11 @@ int main() {
         float one = 1; Rig h; st_kernel_set_impulse(h.k, &one, &one, 1); st_kernel_snap(h.k); h.run(x, y, a, b); double e2 = 0; for (size_t i = (size_t)lat; i < x.size(); ++i) e2 = std::max(e2, (double)std::fabs(a[i] - x[i - (size_t)lat])); CHECK(e2 < 1e-6, "delta %g", e2);
         h.p.output.convolutionMix = 0; h.commit(true); h.run(x, y, a, b); e2 = 0; for (size_t i = (size_t)lat; i < x.size(); ++i) e2 = std::max(e2, (double)std::fabs(a[i] - x[i - (size_t)lat])); CHECK(e2 < 1e-6, "dry path %g", e2);
     });
-    test("impulse and insert swaps while running: no click, old objects retired", [] {
-        Rig g; const double f = 200; Vec x = sine(f, .05, 48000, 4800), a, b, o; float half = .5f; static int calls = 0; bool settled = true;
-        for (int i = 0; i < 16; ++i) { if (i % 4 == 1) st_kernel_set_impulse(g.k, &half, &half, 1); if (i % 4 == 3) st_kernel_set_impulse(g.k, nullptr, nullptr, 0); if (i == 6) st_kernel_set_insert(g.k, [](void *, float *l, float *r, int n) { ++calls; for (int j = 0; j < n; ++j) { l[j] *= .5f; r[j] *= .5f; } }, nullptr); if (i == 10) st_kernel_set_insert(g.k, nullptr, nullptr);
-            g.run(x, x, a, b, 256); o.insert(o.end(), a.begin(), a.end()); settled &= st_kernel_insert_settled(g.k); st_kernel_collect(g.k); }
-        double worst = 0; for (size_t i = 2; i < o.size(); ++i) worst = std::max(worst, (double)std::fabs(o[i] - 2 * o[i - 1] + o[i - 2])); CHECK(worst < .004, "second difference %g", worst); CHECK(calls > 0 && settled, "insert never ran or never settled");
+    test("impulse swaps while running: no click, old objects retired", [] {
+        Rig g; const double f = 200; Vec x = sine(f, .05, 48000, 4800), a, b, o; float half = .5f;
+        for (int i = 0; i < 16; ++i) { if (i % 4 == 1) st_kernel_set_impulse(g.k, &half, &half, 1); if (i % 4 == 3) st_kernel_set_impulse(g.k, nullptr, nullptr, 0);
+            g.run(x, x, a, b, 256); o.insert(o.end(), a.begin(), a.end()); st_kernel_collect(g.k); }
+        double worst = 0; for (size_t i = 2; i < o.size(); ++i) worst = std::max(worst, (double)std::fabs(o[i] - 2 * o[i - 1] + o[i - 2])); CHECK(worst < .004, "second difference %g", worst);
     });
     test("headphone correction filters and preamp", [] {
         Rig g; auto &o = g.p.output; o.correctionEnabled = 1; o.correctionPreampDb = -6; o.correctionCount = 2; st_output_set_correction(&o, 0, ST_FILTER_LOW_SHELF, 105, 6, .7f); st_output_set_correction(&o, 1, ST_FILTER_PEAKING, 3000, -4, 2); g.commit(true);
@@ -164,8 +164,6 @@ int main() {
     });
     test("NaN/Inf input is contained and playback recovers", [] {
         Rig g; for (int ch = 0; ch < 2; ++ch) st_strip_set_band(&g.p.main, ch, 5, 1000, 6, 1, true); g.commit(true); Vec x = sine(1000, .1, 48000, 9600), a, b; x[100] = NAN; x[200] = INFINITY; x[300] = 1e30f; g.run(x, x, a, b); bool ok = true; for (float v : a) ok &= std::isfinite(v) && std::fabs(v) <= 1; CHECK(ok, "non-finite output"); CHECK(std::fabs(db(goertzel(a, 1000, 48000, 4800) / .1) - 6) < .05, "did not recover");
-        // A plugin that emits NaN must not take the chain down either.
-        st_kernel_set_insert(g.k, [](void *, float *l, float *, int) { l[0] = NAN; }, nullptr); g.run(x, x, a, b); for (float v : a) ok &= std::isfinite(v); STMeters m; st_kernel_read_meters(g.k, &m); CHECK(ok && m.nonFiniteEvents > 0, "events %u", m.nonFiniteEvents);
     });
     test("gate fades in and out", [] { Rig g; Vec x = sine(1000, .3, 48000, 9600), a, b; g.run(x, x, a, b); st_kernel_set_gate(g.k, false); g.run(x, x, a, b); CHECK(st_kernel_gate_settled(g.k) && peak(a, 4800) == 0, "gate %g", peak(a, 4800)); });
     test("analyzer ring returns the latest audio", [] { Rig g; st_kernel_set_analyzer_enabled(g.k, true); Vec x = sine(1000, .3, 48000, 9600), a, b, l(4096), r(4096); g.run(x, x, a, b); CHECK(st_kernel_copy_analyzer(g.k, false, l.data(), r.data(), 4096), "pre"); double e = 0; for (size_t i = 0; i < 4096; ++i) e = std::max(e, (double)std::fabs(l[i] - x[9600 - 4096 + i])); CHECK(e < 1e-6, "%g", e); });

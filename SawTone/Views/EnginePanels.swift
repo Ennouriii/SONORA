@@ -1,27 +1,5 @@
-//  DashboardView.swift — engine status, master output and the active sound at a glance.
+//  EnginePanels.swift — engine status, output level, channels and running figures. Used on several pages.
 import SwiftUI
-
-struct DashboardView: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        Page("Dashboard") {
-            EngineBanner()
-            HStack(alignment: .top, spacing: 14) { MasterPanel(); ChannelPanel().frame(width: 330) }.fixedSize(horizontal: false, vertical: true)
-            Panel(title: "Current sound", trailing: { PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 180) }) {
-                ResponseGraph(showSpectrum: model.settings.analyzer.enabled, interactive: false).frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 6))
-                HStack(spacing: 18) {
-                    fact("Profile", model.activeProfileDescription)
-                    fact("Effects", model.sound.effects.activeNames.isEmpty ? "None" : model.sound.effects.activeNames.joined(separator: ", "))
-                    fact("Headphone correction", model.sound.headphone.enabled ? model.selectedHeadphone?.name ?? "None" : "Off")
-                    Spacer()
-                    Button("Open Equalizer") { model.section = .equalizer }.buttonStyle(QuietButton())
-                }
-            }
-            EngineHealthPanel()
-        }
-    }
-    private func fact(_ a: String, _ b: String) -> some View { VStack(alignment: .leading, spacing: 2) { Text(a).font(.caption11).foregroundStyle(Theme.tertiary); Text(b).font(.label).foregroundStyle(Theme.text).lineLimit(1) } }
-}
 
 struct EngineBanner: View {
     @Environment(AppModel.self) private var model
@@ -39,9 +17,8 @@ struct EngineBanner: View {
                 Button(model.bypass ? "Resume Processing" : "Compare Original") { model.bypass.toggle() }.buttonStyle(QuietButton(prominent: model.bypass)).disabled(!model.isOn).help("Hear the audio without EQ and effects")
                 Button("Emergency Bypass") { model.emergencyBypass() }.buttonStyle(QuietButton(danger: true)).disabled(!model.isOn).help("Disconnect SawTone immediately and let macOS play audio directly")
             }
-            if i.permissionSuspect { PermissionNote() }
         }
-        .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(i.permissionSuspect ? Theme.accent : Theme.stroke.opacity(0.6)))
+        .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke.opacity(0.6)))
     }
 }
 

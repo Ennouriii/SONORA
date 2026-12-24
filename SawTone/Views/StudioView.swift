@@ -1,24 +1,19 @@
-//  StudioView.swift — the detailed window: sidebar plus one section at a time.
+//  StudioView.swift — the detailed window: sidebar plus one of five pages.
 import SwiftUI
 
 struct StudioView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar().frame(width: 218).background(Theme.sidebar)
+            Sidebar().frame(width: 188).background(Theme.sidebar)
             Rectangle().fill(Theme.stroke.opacity(0.7)).frame(width: 1)
-            Group {
+            VStack(spacing: 0) {
+                if model.engineInfo.permissionSuspect { PermissionNote().padding(14).background(Theme.panel).overlay(alignment: .bottom) { Rectangle().fill(Theme.accent).frame(height: 1) } }
                 switch model.section {
-                case .dashboard: DashboardView()
-                case .equalizer: EqualizerView()
-                case .mixer: MixerView()
-                case .effects: EffectsView()
-                case .spatial: SpatialView()
+                case .sound: SoundView()
+                case .apps: MixerView()
                 case .headphones: HeadphonesView()
-                case .analyzer: AnalyzerView()
-                case .presets: PresetsView()
                 case .devices: DevicesView()
-                case .plugins: PluginsView()
                 case .settings: SettingsView()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.background)

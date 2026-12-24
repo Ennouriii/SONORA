@@ -7,9 +7,17 @@ struct SettingsView: View {
     @State private var confirmReset = false
     @State private var showsLatency = false
     var body: some View {
-        Page("Settings") { general; audio; shortcuts; configuration; privacy }
+        Page("Settings") { about; general; audio; shortcuts; configuration; privacy }
             .sheet(isPresented: $showsLatency) { LatencyView() }
             .confirmationDialog("Reset SawTone to its original settings?", isPresented: $confirmReset) { Button("Reset", role: .destructive) { model.resetApplication() } } message: { Text("Your presets, device profiles and rules are removed. A backup is saved first.") }
+    }
+    private var about: some View {
+        Panel(title: "SawTone \(Website.version)", trailing: {
+            Button("Website") { NSWorkspace.shared.open(Website.project) }.buttonStyle(QuietButton())
+            Button("Check for Updates…") { NSWorkspace.shared.open(Website.latest) }.buttonStyle(QuietButton()).help("Opens the download page in your browser")
+        }) {
+            Text("SawTone has no network features, so it cannot look for updates itself. The button opens the download page, which shows the latest version. Free to use and to learn from, not for sale.").font(.caption11).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+        }
     }
     private var general: some View {
         @Bindable var model = model
@@ -28,13 +36,10 @@ struct SettingsView: View {
     private var audio: some View {
         @Bindable var model = model
         return Panel("Audio") {
-            SettingRow(title: "Output device", detail: "Where SawTone sends processed audio. The macOS selection is not changed.") { Picker("Output device", selection: $model.settings.outputUID) { Text("macOS default output").tag(String?.none); ForEach(model.devices) { Text($0.name).tag(String?.some($0.uid)) } }.labelsHidden().frame(width: 200) }
             SettingRow(title: "Buffer size", detail: "Smaller buffers reduce latency and need more CPU. Increase it if you hear crackling.") { Picker("Buffer size", selection: $model.settings.bufferFrames) { ForEach(AppSettings.bufferSizes, id: \.self) { Text(bufferLabel($0)).tag($0) } }.labelsHidden().frame(width: 200) }
             latency
             SettingRow(title: "Processing quality", detail: "High updates filters more often while you move controls and makes the limiter catch peaks between samples.") { Picker("Processing quality", selection: $model.settings.quality) { Text("Efficient").tag(AppSettings.Quality.efficient); Text("Standard").tag(AppSettings.Quality.standard); Text("High").tag(AppSettings.Quality.high) }.labelsHidden().frame(width: 200) }
             SwitchRow(title: "Low CPU mode", detail: "Uses a larger buffer, slower meters and a smaller spectrum, and turns ambience off.", isOn: $model.settings.lowCPU)
-            SwitchRow(title: "Load device profiles automatically", isOn: $model.settings.autoDeviceProfiles)
-            SwitchRow(title: "Automation rules", isOn: $model.settings.automationEnabled)
         }
     }
     @ViewBuilder private var latency: some View {

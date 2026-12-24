@@ -1,4 +1,4 @@
-//  LatencyView.swift — the latency test: runs it, shows what was measured and applies the best result.
+//  LatencyView.swift — the latency test: runs it, shows what was measured and applies the chosen result.
 import SwiftUI
 
 struct LatencyView: View {
@@ -28,12 +28,21 @@ struct LatencyView: View {
 
     private func results(_ r: LatencyTest.Report) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(r.best.map { "Fastest clean setup on \(r.deviceName): \(Self.ms($0.delayMs)) added" } ?? "No setup ran cleanly on \(r.deviceName).").font(.panelTitle).foregroundStyle(Theme.text)
+            Text(r.best == nil ? "No setup ran cleanly on \(r.deviceName)." : "Delay that SawTone adds on \(r.deviceName)").font(.panelTitle).foregroundStyle(Theme.text)
+            if let e = r.everyday { choice(e, r, "Recommended", "Keeps some reserve for moments when your Mac is busy.", prominent: true) }
+            if let b = r.best, b != r.everyday { choice(b, r, "Fastest", "Ran cleanly in the test. If you ever hear crackling, use the recommended one.", prominent: r.everyday == nil) }
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
                 GridRow { Text("Route"); Text("Buffer"); Text("Added delay"); Text("Result") }.font(.caption11).foregroundStyle(Theme.tertiary)
-                ForEach(Array(r.results.enumerated()), id: \.offset) { _, x in row(x, isBest: x == r.best) }
+                ForEach(Array(r.results.enumerated()), id: \.offset) { _, x in row(x, isBest: x == r.best || x == r.everyday) }
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+    }
+    private func choice(_ x: LatencyResult, _ r: LatencyTest.Report, _ name: String, _ text: String, prominent: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) { Text("\(name): \(Self.ms(x.delayMs))").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text); Text(text).font(.caption11).foregroundStyle(Theme.secondary) }
+            Spacer()
+            Button("Use \(Self.ms(x.delayMs))") { model.use(x, on: r.deviceUID); dismiss() }.buttonStyle(QuietButton(prominent: prominent)).help(model.settings.lowCPU ? "Also turns Low CPU mode off" : "")
+        }
     }
     private func row(_ x: LatencyResult, isBest: Bool) -> some View {
         GridRow {
@@ -52,9 +61,6 @@ struct LatencyView: View {
             else {
                 Button("Close") { dismiss() }.buttonStyle(QuietButton())
                 Button(model.latency.report == nil ? "Start" : "Measure Again") { model.measureLatency() }.buttonStyle(QuietButton(prominent: model.latency.report?.best == nil))
-                if let best = model.latency.report?.best {
-                    Button("Use \(Self.ms(best.delayMs)) Setup") { model.useMeasuredSetup(); dismiss() }.buttonStyle(QuietButton(prominent: true)).help(model.settings.lowCPU ? "Also turns Low CPU mode off" : "")
-                }
             }
         }
     }

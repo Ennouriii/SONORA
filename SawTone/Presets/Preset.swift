@@ -14,6 +14,8 @@ struct Preset: Codable, Hashable, Identifiable {
 /// The file format used for import/export.
 struct PresetFile: Codable {
     static let format = "sawtone-presets"
+    /// Files from SONORA, the name of this app before version 1.1.1. Their content is the same.
+    static let formats = [format, "sonora-presets"]
     var format = PresetFile.format
     var version = 2
     var presets: [Preset]
@@ -82,7 +84,7 @@ enum PresetLibrary {
 
     /// Imported presets always become custom presets with fresh identities and validated values.
     static func importing(_ data: Data, into existing: [Preset]) throws -> [Preset] {
-        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], raw["format"] as? String == PresetFile.format else { throw SawToneError("This is not a SawTone preset file.") }
+        guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any], PresetFile.formats.contains(raw["format"] as? String ?? "") else { throw SawToneError("This is not a SawTone preset file.") }
         guard let version = raw["version"] as? Int, version <= 2 else { throw SawToneError("This preset file was made by a newer version of SawTone.") }
         let items = raw["presets"] as? [[String: Any]] ?? []
         guard !items.isEmpty else { throw SawToneError("The file contains no presets.") }

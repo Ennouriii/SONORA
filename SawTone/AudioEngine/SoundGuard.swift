@@ -83,6 +83,8 @@ struct SoundCheck {
         guard length >= 1.2 else { return nil }
         if !loud || got >= 1.08 * wanted { return .fine }
         suspicious = got < 0.9 * wanted ? suspicious + 1 : 0
+        // A gap that is already over cannot be repaired any more. Only sound that is still missing counts.
+        if suspicious >= 2, let r = last(time - 0.4), heard - r.heard >= 0.9 * (reference - r.reference) { suspicious = 1 }
         return suspicious >= 2 ? .missing : length >= 4 ? .fine : nil
     }
 }

@@ -6,8 +6,8 @@
 //  * st_kernel_process() is called from the Core Audio I/O thread. It never allocates,
 //    locks, performs I/O or calls into the Swift / Objective-C runtimes.
 //  * Every other function is called from control threads. Parameters reach the audio
-//    thread through a wait-free triple buffer; convolution engines and plugin chains
-//    through atomic pointer hand-off.
+//    thread through a wait-free triple buffer; convolution engines
+//    through an atomic pointer hand-off.
 
 #ifndef SAWTONE_KERNEL_H
 #define SAWTONE_KERNEL_H
@@ -138,12 +138,6 @@ int st_kernel_latency_frames(const STKernel *k);
 /// Pass NULL/0 to remove it. Swapped under a short fade. Returns false if it cannot be used.
 bool st_kernel_set_impulse(STKernel *k, const float *left, const float *right, int frames);
 bool st_kernel_has_impulse(const STKernel *k);
-
-/// Optional insert (Audio Unit chain). `render` processes in place on the audio thread.
-typedef void (*STInsertRender)(void *context, float *left, float *right, int frames);
-void st_kernel_set_insert(STKernel *k, STInsertRender render, void *context);
-/// True once the audio thread can no longer be using a previously installed insert.
-bool st_kernel_insert_settled(const STKernel *k);
 
 /// Frees objects the audio thread has finished with. Call periodically from a control thread.
 void st_kernel_collect(STKernel *k);

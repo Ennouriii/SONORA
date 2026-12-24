@@ -4,28 +4,34 @@ import CoreAudio
 import Observation
 import UniformTypeIdentifiers
 
+/// The five pages of the Studio window.
 enum AppSection: String, CaseIterable, Identifiable {
-    case dashboard, equalizer, mixer, effects, spatial, headphones, analyzer, presets, devices, plugins, settings
+    case sound, apps, headphones, devices, settings
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .dashboard: "Dashboard"; case .equalizer: "Equalizer"; case .mixer: "Application Mixer"; case .effects: "Audio Effects"; case .spatial: "Spatial Audio"; case .headphones: "Headphone Calibration"
-        case .analyzer: "Audio Analyzer"; case .presets: "Presets"; case .devices: "Audio Devices"; case .plugins: "Audio Unit Plugins"; case .settings: "Settings"
-        }
-    }
+    var title: String { rawValue.capitalized }
     var symbol: String {
-        switch self {
-        case .dashboard: "gauge.with.dots.needle.50percent"; case .equalizer: "slider.vertical.3"; case .mixer: "square.stack.3d.down.right"; case .effects: "wand.and.rays"; case .spatial: "dot.radiowaves.left.and.right"
-        case .headphones: "headphones"; case .analyzer: "waveform"; case .presets: "square.grid.2x2"; case .devices: "hifispeaker"; case .plugins: "puzzlepiece.extension"; case .settings: "gearshape"
-        }
+        switch self { case .sound: "slider.vertical.3"; case .apps: "square.stack.3d.down.right"; case .headphones: "headphones"; case .devices: "hifispeaker"; case .settings: "gearshape" }
     }
+}
+/// What the Sound page shows.
+enum SoundPage: String, CaseIterable, Identifiable {
+    case equalizer, effects, spatial, levels, presets
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
 }
 
 @MainActor @Observable
 final class AppModel {
     // MARK: Persisted state
 
-    var sound: SoundProfile { didSet { if sound != oldValue { push(); save(); if sound.convolution != oldValue.convolution { reloadImpulse() } } } }
+    var sound: SoundProfile {
+        didSet {
+            guard sound != oldValue else { return }
+            push(); save()
+            if sound.convolution != oldValue.convolution { reloadImpulse() }
+            if sound.headphone != oldValue.headphone, let key = currentOutput?.key { headphoneByOutput[key] = sound.headphone }
+        }
+    }
     var master: MasterSettings { didSet { if master != oldValue { push(); save() } } }
     var bypass: Bool { didSet { if bypass != oldValue { push(); save() } } }
     var settings: AppSettings { didSet { if settings != oldValue { settingsChanged(from: oldValue); save() } } }
@@ -35,10 +41,13 @@ final class AppModel {
     var appSettings: [String: AppMixSettings] { didSet { if appSettings != oldValue { replan(); push(); save() } } }
     var rules: [AutomationRule] { didSet { if rules != oldValue { save(); evaluateAutomation() } } }
     var headphones: [HeadphoneProfile] { didSet { if headphones != oldValue { push(); save() } } }
+    /// The headphone choice belongs to the output it was made for.
+    private(set) var headphoneByOutput: [String: HeadphoneSelection] { didSet { if headphoneByOutput != oldValue { save() } } }
 
     // MARK: Live state
 
-    var section = AppSection.dashboard
+    var section = AppSection.sound
+    var soundPage = SoundPage.equalizer
     var selectedBand = 5
     var editingChannel = StereoChannel.left
     private(set) var engineInfo = SystemAudioEngine.Info()
@@ -50,7 +59,8 @@ final class AppModel {
     private(set) var impulseInfo: ImpulseResponse.Info?
     private(set) var impulseError: String?
     private(set) var refusedShortcuts: [ShortcutAction] = []
-    struct LatencyState: Equatable { var progress: Double?; var step = ""; var report: LatencyTest.Report?; var problem: String? }
+    /// `quick` is the short test behind the offer in the small window; `outcome` is what it says afterwards.
+    struct LatencyState: Equatable { var progress: Double?; var step = ""; var report: LatencyTest.Report?; var problem: String?; var quick = false; var outcome: String? }
     var latency = LatencyState()
     var isMeasuring: Bool { latency.progress != nil }
     var message: UserMessage?
@@ -60,11 +70,9 @@ final class AppModel {
     @ObservationIgnored let store: ConfigurationStore
     let meters: MeterModel
     let analyzer: SpectrumAnalyzer
-    let plugins: PluginHost
 
-    @ObservationIgnored private var pluginRecords: [PluginRecord]
     @ObservationIgnored private var planner = TapPlanner()
-    @ObservationIgnored private var soundBeforeAutomation: (sound: SoundProfile, preset: UUID?)?
+    @ObservationIgnored private var soundBeforeAutomation: (eq: EQSettings, effects: PresetEffects?, preset: UUID?)?
     @ObservationIgnored private var hotKeys: HotKeys?
     @ObservationIgnored private var listeners: PropertyListeners?
     @ObservationIgnored private var refreshTimer: Timer?
@@ -80,12 +88,12 @@ final class AppModel {
     @ObservationIgnored private var querying: Set<String> = []
     @ObservationIgnored private var queryAgain: [String: () -> Void] = [:]
 
-    init(store: ConfigurationStore = ConfigurationStore()) {
+    init(store: ConfigurationStore = ConfigurationStore(previous: ConfigurationStore.previousFolder)) {
         self.store = store
         let (c, outcome) = store.load()
         sound = c.sound; master = c.master; bypass = c.bypass; settings = c.settings; presets = c.presets; activePresetID = c.activePresetID
-        deviceProfiles = c.deviceProfiles; appSettings = c.apps; rules = c.rules; headphones = c.headphones; pluginRecords = c.plugins
-        meters = MeterModel(engine: engine); analyzer = SpectrumAnalyzer(kernel: engine.kernel); plugins = PluginHost(engine: engine)
+        deviceProfiles = c.deviceProfiles; appSettings = c.apps; rules = c.rules; headphones = c.headphones; headphoneByOutput = c.headphoneByOutput
+        meters = MeterModel(engine: engine); analyzer = SpectrumAnalyzer(kernel: engine.kernel)
         if case .fresh = outcome { activePresetID = presets.first?.id }
         if case .recovered(let why) = outcome { message = .init(title: "Settings were restored", body: why) }
     }
@@ -99,8 +107,6 @@ final class AppModel {
         engine.onChange = { [weak self] info in DispatchQueue.main.async { MainActor.assumeIsolated { self?.engineChanged(info) } } }
         analyzer.metersAreRunning = { [weak self] in self?.meters.isRunning == true }
         meters.onUpdate = { [weak self] in self?.analyzer.showWaitingFrame() }
-        plugins.onRecordsChanged = { [weak self] r in self?.pluginRecords = r; self?.save() }
-        plugins.restore(pluginRecords)
         analyzer.configure(settings.analyzer, lowCPU: settings.lowCPU)
         let l = PropertyListeners(queue: .main)
         l.add(.system, kAudioHardwarePropertyDevices) { [weak self] in MainActor.assumeIsolated { self?.refreshDevices() } }
@@ -125,7 +131,7 @@ final class AppModel {
     /// Returns false when Core Audio did not answer in time.
     func shutdown() -> Bool {
         let stopped = engine.stopNow()
-        pluginRecords = plugins.loaded.isEmpty ? pluginRecords : plugins.capturedRecords(); store.saveNow(configuration)
+        store.saveNow(configuration)
         return stopped
     }
 
@@ -145,7 +151,7 @@ final class AppModel {
     }
 
     var configuration: Configuration {
-        Configuration(sound: sound, master: master, bypass: bypass, activePresetID: activePresetID, settings: settings, presets: presets, deviceProfiles: deviceProfiles, apps: appSettings, rules: rules, headphones: headphones, plugins: pluginRecords)
+        Configuration(sound: sound, master: master, bypass: bypass, activePresetID: activePresetID, settings: settings, presets: presets, deviceProfiles: deviceProfiles, apps: appSettings, rules: rules, headphones: headphones, headphoneByOutput: headphoneByOutput)
     }
     private func save() { if started { store.save(configuration) } }
 
@@ -189,7 +195,7 @@ final class AppModel {
         seconds += 1
         if mixerIsVisible || seconds % 10 == 0 { refreshApps() }
         if engineInfo.state == .starting, !engineInfo.slowStart, Date().timeIntervalSince(stateSince) > 2 { engineInfo.slowStart = true }
-        if sound.effects.loudness.enabled || appSettings.values.contains(where: { $0.processing == .preset }) {
+        if effects.loudness.enabled || appSettings.values.contains(where: { $0.processing == .preset }) {
             let device = engineInfo.device
             query("volume", { device?.systemVolumeDb() ?? 0 }) { [weak self] volume in
                 guard let self else { return }
@@ -218,6 +224,7 @@ final class AppModel {
         switch a {
         case .toggleEngine: isOn.toggle()
         case .toggleEqualizer: sound.eq.enabled.toggle()
+        case .toggleHeadphones: if selectedHeadphone != nil { sound.headphone.enabled.toggle() }
         case .toggleBypass: bypass.toggle()
         case .mute: master.muted.toggle()
         case .volumeUp: master.gain = min(master.gain + 2, master.maximum)
@@ -247,8 +254,15 @@ final class AppModel {
     }
     private(set) var systemDefaultDevice: OutputDevice?
 
+    /// The output that SawTone uses, or would use if it were on.
+    var currentOutput: OutputDevice? { (isOn ? engineInfo.device : nil) ?? devices.first { $0.uid == settings.outputUID } ?? systemDefaultDevice }
+
     private func outputChanged(to d: OutputDevice) {
         loadedDeviceProfile = nil
+        // Before anything was stored, the choice that is already there belongs to the first output.
+        if headphoneByOutput.isEmpty { headphoneByOutput[d.key] = sound.headphone }
+        // An output without a choice of its own gets no correction: it would be the one for some other headphones.
+        sound.headphone = headphoneByOutput[d.key] ?? .init()
         if settings.autoDeviceProfiles, let p = deviceProfiles[d.key], p.autoLoad { loadDeviceProfile(d.key) }
         evaluateAutomation()
     }
@@ -259,8 +273,10 @@ final class AppModel {
     func loadDeviceProfile(_ key: String) {
         guard let p = deviceProfiles[key] else { return }
         soundBeforeAutomation = nil; activeRule = nil
-        sound = p.sound; sound.eq = p.sound.eq.validated(); master.gain = min(p.gain, master.maximum)
-        activePresetID = presets.first { $0.eq == p.sound.eq && ($0.effects ?? p.sound.effects) == p.sound.effects }?.id
+        var s = p.sound; s.eq = s.eq.validated()
+        if let choice = headphoneByOutput[key] { s.headphone = choice }         // may be newer than the profile
+        sound = s; master.gain = min(p.gain, master.maximum)
+        activePresetID = presets.first(where: s.matches)?.id
         loadedDeviceProfile = key
         if settings.notifications { Notifier.post(p.name, "Loaded the saved profile for this device.") }
     }
@@ -294,8 +310,13 @@ final class AppModel {
     var activePreset: Preset? { presets.first { $0.id == activePresetID } }
     var isPresetModified: Bool {
         guard let p = activePreset else { return false }
-        var clean = sound; clean.apply(p); return clean != sound
+        return !sound.matches(p)
     }
+    /// The effects that are heard: the user's own and those of the preset. Setting one makes it the user's own.
+    var effects: EffectsSettings { get { sound.allEffects } set { sound.edit(effects: newValue) } }
+    var spatial: SpatialSettings { get { sound.allSpatial } set { sound.edit(spatial: newValue) } }
+    /// Names of the effects that are on only because of the preset.
+    var effectsFromPreset: [String] { sound.eq.enabled ? sound.presetEffects?.effects.activeNames.filter { !sound.effects.activeNames.contains($0) } ?? [] : [] }
     func applyPreset(_ id: UUID) {
         guard let p = presets.first(where: { $0.id == id }) else { return }
         previewing = nil
@@ -308,9 +329,9 @@ final class AppModel {
         applyPreset(presets[(i + by + presets.count) % presets.count].id)
     }
     func preview(_ p: Preset?) { previewing = p; push() }
-    func currentAsPreset(_ name: String) -> Preset { Preset(name: PresetLibrary.uniqueName(name, in: presets), eq: sound.eq, effects: sound.effects, spatial: sound.spatial) }
-    func saveAsPreset(_ name: String) { let p = currentAsPreset(name); presets.append(p); activePresetID = p.id }
-    func overwritePreset(_ id: UUID) { guard let i = presets.firstIndex(where: { $0.id == id }) else { return }; presets[i].eq = sound.eq; presets[i].effects = sound.effects; presets[i].spatial = sound.spatial; activePresetID = id }
+    func currentAsPreset(_ name: String) -> Preset { var eq = sound.eq; eq.enabled = true; return Preset(name: PresetLibrary.uniqueName(name, in: presets), eq: eq, effects: effects, spatial: spatial) }
+    func saveAsPreset(_ name: String) { let p = currentAsPreset(name); presets.append(p); sound.presetEffects = PresetEffects(p); activePresetID = p.id }
+    func overwritePreset(_ id: UUID) { guard let i = presets.firstIndex(where: { $0.id == id }) else { return }; let now = currentAsPreset(""); presets[i].eq = now.eq; presets[i].effects = now.effects; presets[i].spatial = now.spatial; sound.presetEffects = PresetEffects(presets[i]); activePresetID = id }
     func renamePreset(_ id: UUID, to name: String) { guard let i = presets.firstIndex(where: { $0.id == id }) else { return }; presets[i].name = PresetLibrary.uniqueName(name, in: presets, excluding: id) }
     func duplicatePreset(_ id: UUID) { guard let i = presets.firstIndex(where: { $0.id == id }) else { return }; var p = presets[i]; p.id = UUID(); p.factoryKey = nil; p.name = PresetLibrary.uniqueName(p.name + " copy", in: presets); presets.insert(p, at: i + 1) }
     func deletePreset(_ id: UUID) { presets.removeAll { $0.id == id && !$0.isFactory }; if activePreset == nil { activePresetID = nil } }
@@ -319,37 +340,57 @@ final class AppModel {
     // MARK: Latency
 
     var latencyReportFile: URL { store.file.deletingLastPathComponent().appendingPathComponent("Latency Report.txt") }
-    func measureLatency() {
+    func measureLatency(quick: Bool = false) {
         guard !isMeasuring else { return }
-        latency = .init(progress: 0, step: "Preparing")
+        latency = .init(progress: 0, step: "Preparing", quick: quick)
         meters.statsArePaused = true; push()
-        let test = LatencyTest(engine: engine, outputUID: settings.outputUID)
+        let test = quick ? LatencyTest(engine: engine, outputUID: settings.outputUID, setups: LatencyTest.quickSetups, shortRun: 2, longRun: 6) : LatencyTest(engine: engine, outputUID: settings.outputUID)
         latencyTest = test
         test.run { [weak self] e in DispatchQueue.main.async { MainActor.assumeIsolated { self?.latencyTestDid(e) } } }
     }
     func stopMeasuring() { latencyTest?.cancel() }
     private func latencyTestDid(_ e: LatencyTest.Event) {
+        let quick = latency.quick
         switch e {
         case .progress(let p, let step): latency.progress = p; latency.step = step; return
         case .finished(let r):
-            latency = .init(report: r)
+            let outcome = quick ? useQuickResult(r) : nil           // first, because the engine does not follow settings while `isMeasuring`
+            latency = .init(report: r, quick: quick, outcome: outcome)
             do { try Data(r.text.utf8).write(to: latencyReportFile, options: .atomic) } catch { latency.problem = "The report could not be saved: \(error.localizedDescription)" }
-        case .failed(let why): latency = .init(problem: why)
+        case .failed(let why): latency = .init(problem: why, quick: quick, outcome: quick ? "Nothing was changed. " + why : nil)
         }
         latencyTest = nil; meters.statsArePaused = false
         if isOn { startEngine() } else { push(); engine.stop() }
     }
-    /// Uses the fastest clean setup on the device it was measured on.
-    func useMeasuredSetup() {
-        guard let r = latency.report, let best = r.best else { return }
-        var setup = best.setup; setup.unreportedMs = best.delayMs - best.scheduledMs
-        var s = settings; s.latencySetups[r.deviceUID] = setup; s.lowCPU = false; settings = s
+    /// Uses a measured setup on the device it was measured on.
+    func use(_ result: LatencyResult, on uid: String) {
+        var setup = result.setup; setup.unreportedMs = result.delayMs - result.scheduledMs
+        var s = settings; s.latencySetups[uid] = setup; s.lowCPU = false; settings = s
+    }
+
+    /// The output for which the small window offers the quick test: one that has not been measured and whose own delay
+    /// does not make the difference pointless, as with Bluetooth and AirPlay.
+    var latencyOffer: OutputDevice? {
+        guard let d = engineInfo.device, engineInfo.state.isRunning, !engineInfo.permissionSuspect, !settings.lowCPU, [.builtIn, .headphones, .usb, .thunderbolt].contains(d.transport),
+              settings.latencySetups[d.uid] == nil, !settings.latencyAsked.contains(d.uid) else { return nil }
+        return d
+    }
+    func declineLatencyOffer() { if let d = latencyOffer { settings.latencyAsked.append(d.uid) } }
+    func closeLatencyOutcome() { latency.outcome = nil }
+    private func useQuickResult(_ r: LatencyTest.Report) -> String {
+        if !settings.latencyAsked.contains(r.deviceUID) { settings.latencyAsked.append(r.deviceUID) }
+        let usual = r.results.first { $0.setup.route == .mix && $0.problem == nil }?.delayMs
+        if let e = r.everyday, e.delayMs < (usual ?? .infinity) - 3 {
+            use(e, on: r.deviceUID)
+            return String(format: "Done. SawTone now adds %.0f ms", e.delayMs) + (usual.map { String(format: " instead of %.0f ms", $0) } ?? "") + " on \(r.deviceName)."
+        }
+        return "The standard setup is already the best one for \(r.deviceName)."
     }
     func forgetMeasuredSetup(_ uid: String) { settings.latencySetups[uid] = nil }
 
     // MARK: Headphones and impulse responses
 
-    var selectedHeadphone: HeadphoneProfile? { sound.headphone.profileID.flatMap { id in headphones.first { $0.id == id } ?? HeadphoneDatabase.bundled.profiles.first { $0.id == id } } }
+    var selectedHeadphone: HeadphoneProfile? { sound.headphone.profileID.flatMap { id in headphones.first { $0.id == id } ?? HeadphoneDatabase.bundled.profile(id) } }
 
     func chooseHeadphoneFiles() { let u = open([.plainText], multiple: true); if !u.isEmpty { importHeadphoneProfiles(u) } }
     func importHeadphoneProfiles(_ urls: [URL]) {
@@ -407,11 +448,11 @@ final class AppModel {
         let winner = settings.automationEnabled ? AutomationResolver.winner(rules, in: context, presets: Set(presets.map(\.id))) : nil
         guard winner?.id != activeRule?.id || winner?.presetID != activeRule?.presetID else { return }
         if let winner, let p = presets.first(where: { $0.id == winner.presetID }) {
-            if soundBeforeAutomation == nil { soundBeforeAutomation = (sound, activePresetID) }
+            if soundBeforeAutomation == nil { soundBeforeAutomation = (sound.eq, sound.presetEffects, activePresetID) }
             sound.apply(p); activePresetID = p.id
             if settings.notifications { Notifier.post("\(p.name) preset", winner.summary) }
         } else if let before = soundBeforeAutomation {
-            sound = before.sound; activePresetID = before.preset; soundBeforeAutomation = nil
+            sound.eq = before.eq; sound.presetEffects = before.effects; activePresetID = before.preset; soundBeforeAutomation = nil
         }
         activeRule = winner
     }
@@ -451,6 +492,8 @@ final class AppModel {
         previewing = nil; soundBeforeAutomation = nil; activeRule = nil
         presets = c.presets; headphones = c.headphones; sound = c.sound; master = c.master; bypass = c.bypass; activePresetID = c.activePresetID
         deviceProfiles = c.deviceProfiles; appSettings = c.apps; rules = c.rules; settings = c.settings
+        headphoneByOutput = c.headphoneByOutput
+        if let choice = currentOutput.flatMap({ headphoneByOutput[$0.key] }) { sound.headphone = choice }
     }
     func open(_ types: [UTType], multiple: Bool = false) -> [URL] {
         let panel = NSOpenPanel(); panel.allowedContentTypes = types; panel.allowsMultipleSelection = multiple; panel.canChooseDirectories = false

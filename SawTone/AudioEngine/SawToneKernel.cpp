@@ -1,7 +1,7 @@
 //  SawToneKernel.cpp — signal flow, parameter hand-off, metering and safety net.
 //
 //  sources ─ app gain ─┬─ main strip ───────┐
-//                      ├─ own strip ────────┼─ AU insert ─ correction ─ convolution ─ spatial ─ master ─ limiter ─ gate
+//                      ├─ own strip ────────┼─ correction ─ convolution ─ spatial ─ master ─ limiter ─ gate
 //                      └─ direct ───────────┘
 #include "SawToneKernel.h"
 #include "ChannelStrip.hpp"
@@ -71,7 +71,6 @@ struct CorrectionBank {
 };
 
 struct ConvolverSlot { std::unique_ptr<Convolver> engine; };
-struct InsertSlot { STInsertRender render = nullptr; void *context = nullptr; };
 
 void raise(std::atomic<float> &m, double v) { if (v > m.load(std::memory_order_relaxed)) m.store((float)v, std::memory_order_relaxed); }
 
@@ -91,7 +90,6 @@ struct STKernel {
 
     std::atomic<bool> gateOpen{false}, gateSettled{true};
     std::atomic<ConvolverSlot *> convIncoming{nullptr}, convRetired{nullptr}; ConvolverSlot *conv = nullptr;
-    std::atomic<InsertSlot *> insIncoming{nullptr}, insRetired{nullptr}; InsertSlot *insert = nullptr;
     std::atomic<bool> hasImpulse{false};
 
     std::vector<float> busL, busR; std::vector<double> dryL, dryR;
@@ -104,7 +102,7 @@ struct STKernel {
     double msIn[2] = {}, msOut[2] = {}, cLL = 0, cRR = 0, cLR = 0;
 
     STKernel() { st_params_init(&p); swap = {1, 1, 1}; mute = {1, 1, 1}; master = {1, 1, 1}; bankFade = {1, 1, 1}; }
-    ~STKernel() { delete conv; delete convIncoming.load(); delete convRetired.load(); delete insert; delete insIncoming.load(); delete insRetired.load(); }
+    ~STKernel() { delete conv; delete convIncoming.load(); delete convRetired.load(); }
 
     void apply(const STParams &n, bool first = false) {
         const bool correctionChanged = first || std::memcmp(&n.output.correctionEnabled, &p.output.correctionEnabled, offsetof(STOutputParams, convolutionMix)) != 0;
@@ -139,22 +137,15 @@ struct STKernel {
         if (bankDirty) { bank[activeBank].load(p.output); bankDirty = false; bankFade = {1, 1, 1}; }
         spatial.snap(); mix.snap(); master.snap(); mute.snap(); bypass.snap();
         gate.set(gateOpen.load()); gate.snap(); gateSettled.store(true);
-        takeConvolver(); takeInsert(); hold = 0; swap = {1, 1, 1};
+        takeConvolver(); hold = 0; swap = {1, 1, 1};
     }
 
-    bool swapsPending() const { return convIncoming.load(std::memory_order_relaxed) || insIncoming.load(std::memory_order_relaxed); }
+    bool swapsPending() const { return convIncoming.load(std::memory_order_relaxed); }
     void takeConvolver() {
         if (convIncoming.load(std::memory_order_relaxed) && !convRetired.load(std::memory_order_acquire)) {
             auto *n = convIncoming.exchange(nullptr, std::memory_order_acq_rel);
             convRetired.store(conv, std::memory_order_release); conv = n;
             hold = Convolver::kPartition * 2;               // stay faded out while the new one fills
-        }
-    }
-    void takeInsert() {
-        if (insIncoming.load(std::memory_order_relaxed) && !insRetired.load(std::memory_order_acquire)) {
-            auto *n = insIncoming.exchange(nullptr, std::memory_order_acq_rel);
-            insRetired.store(insert, std::memory_order_release); insert = n;
-            hold = Convolver::kPartition * 2;
         }
     }
 
@@ -164,7 +155,6 @@ struct STKernel {
         STParams fresh;
         if (incomingParams.read(fresh)) apply(fresh);
         gate.set(gateOpen.load(std::memory_order_relaxed) ? 1 : 0);
-        if (swap.still() && swap.value == 0) takeInsert();   // inserts run per buffer, so they change per buffer
 
         bool asleep = bypass.still() && bypass.value == 1;
         if (chainSleeping && !asleep) resetState();
@@ -176,7 +166,6 @@ struct STKernel {
             const int m = std::min(step, n - at);
             stageSources(src, nsrc, at, m, alpha, asleep);
         }
-        if (!asleep && insert && insert->render) insert->render(insert->context, busL.data(), busR.data(), n);
         for (int at = 0; at < n; at += step) {
             const int m = std::min(step, n - at);
             stageOutput(outL + at, outR + at, at, m, alpha, fade, asleep);
@@ -364,15 +353,9 @@ bool st_kernel_set_impulse(STKernel *k, const float *l, const float *r, int fram
     return true;
 }
 bool st_kernel_has_impulse(const STKernel *k) { return k->hasImpulse.load(); }
-void st_kernel_set_insert(STKernel *k, STInsertRender render, void *context) {
-    std::lock_guard<std::mutex> g(k->control);
-    delete k->insIncoming.exchange(new InsertSlot{render, context}, std::memory_order_acq_rel);
-}
-bool st_kernel_insert_settled(const STKernel *k) { return k->insIncoming.load(std::memory_order_acquire) == nullptr; }
 void st_kernel_collect(STKernel *k) {
     std::lock_guard<std::mutex> g(k->control);
     delete k->convRetired.exchange(nullptr, std::memory_order_acq_rel);
-    delete k->insRetired.exchange(nullptr, std::memory_order_acq_rel);
 }
 
 void st_kernel_read_meters(STKernel *k, STMeters *o) {

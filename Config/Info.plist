@@ -16,7 +16,7 @@
 	<key>LSMinimumSystemVersion</key><string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSAudioCaptureUsageDescription</key><string>SawTone receives the sound your apps play so it can equalize it and send it to your speakers. Audio is processed in memory on this Mac and never recorded or uploaded.</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSHumanReadableCopyright</key><string>Independent educational project. Headphone profiles: AutoEQ (MIT License), measurements by oratory1990.</string>
+	<key>NSHumanReadableCopyright</key><string>Free for personal and educational use, not for sale. Headphone profiles: AutoEQ, © 2018–2022 Jaakko Pasanen, MIT License.</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSSupportsAutomaticTermination</key><false/>
 	<key>NSSupportsSuddenTermination</key><false/>

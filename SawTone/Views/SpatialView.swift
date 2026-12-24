@@ -5,16 +5,16 @@ struct SpatialView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        let s = $model.sound.spatial
-        Page(title: "Spatial Audio", actions: { Toggle("Spatial Audio", isOn: s.enabled).toggleStyle(LitSwitch()).controlSize(.small) }) {
+        let s = $model.spatial
+        Page(title: "Spatial", actions: { Toggle("Spatial Audio", isOn: s.enabled).toggleStyle(LitSwitch()).controlSize(.small) }) {
             HStack(alignment: .top, spacing: 14) {
                 Panel("Stage") {
                     HStack { Text("Listening on").font(.label).foregroundStyle(Theme.secondary); Spacer(); Picker("Listening on", selection: s.listening) { Text("Headphones").tag(SpatialSettings.Listening.headphones); Text("Speakers").tag(SpatialSettings.Listening.speakers) }.pickerStyle(.segmented).labelsHidden().frame(width: 200) }
                     ParameterSlider(label: "Stereo width", value: s.width, range: 0...2, reset: 1, step: 0.05, percent: true, format: Format.percent)
-                    ParameterSlider(label: "Crossfeed", value: s.crossfeed, range: 0...1, step: 0.05, percent: true, format: Format.percent).disabled(model.sound.spatial.listening == .speakers)
+                    ParameterSlider(label: "Crossfeed", value: s.crossfeed, range: 0...1, step: 0.05, percent: true, format: Format.percent).disabled(model.spatial.listening == .speakers)
                     ParameterSlider(label: "Virtual surround", value: s.surround, range: 0...1, step: 0.05, percent: true, format: Format.percent)
                     ParameterSlider(label: "Ambience", value: s.ambience, range: 0...1, step: 0.05, percent: true, format: Format.percent).disabled(model.settings.lowCPU)
-                    Text(model.sound.spatial.listening == .headphones ? "Crossfeed lets each ear hear a little of the opposite channel, as with speakers." : "Speaker mode uses crosstalk cancellation. It works best when you sit centered in front of the speakers.").font(.caption11).foregroundStyle(Theme.tertiary)
+                    Text(model.spatial.listening == .headphones ? "Crossfeed lets each ear hear a little of the opposite channel, as with speakers." : "Speaker mode uses crosstalk cancellation. It works best when you sit centered in front of the speakers.").font(.caption11).foregroundStyle(Theme.tertiary)
                     Text("Virtual surround is a software simulation for stereo sources. It is not Dolby Atmos or Apple Spatial Audio, and does not decode surround formats.").font(.caption11).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
                 }
                 Panel("Stereo field") { StereoField(); CorrelationBar() }.frame(width: 300)

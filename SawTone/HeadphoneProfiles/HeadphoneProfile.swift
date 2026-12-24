@@ -13,19 +13,56 @@ struct HeadphoneProfile: Codable, Hashable, Identifiable {
     var source: String
     var preamp: Double
     var filters: [CorrectionFilter]
+    var model: HeadphoneModel { .init(id: id, name: name, source: source) }
 }
 
-/// Read-only profiles shipped in the app. Each entry keeps the attribution of its measurement source.
-struct HeadphoneDatabase: Codable {
-    var version: Int
-    var license: String
-    var profiles: [HeadphoneProfile]
+/// A headphone model to choose from. Of the thousands in the app only the chosen one is ever read completely.
+struct HeadphoneModel: Identifiable, Hashable {
+    let id: UUID
+    let name: String
+    let source: String
+}
 
-    static let bundled: HeadphoneDatabase = {
-        guard let url = Bundle.main.url(forResource: "HeadphoneDatabase", withExtension: "json"), let data = try? Data(contentsOf: url),
-              let db = try? JSONDecoder().decode(HeadphoneDatabase.self, from: data) else { return .init(version: 1, license: "", profiles: []) }
-        return db
-    }()
+/// Read-only profiles shipped in the app: Resources/Headphones.txt, made by scripts/make-headphones.py. The first line
+/// names the origin, then follows one line per model: name, source, preamp, filters, and an ID if it has a fixed one.
+struct HeadphoneDatabase {
+    private(set) var license = ""
+    private(set) var models: [HeadphoneModel] = []
+    private var lines: [UUID: Substring] = [:]
+
+    static let bundled = HeadphoneDatabase(Bundle.main.url(forResource: "Headphones", withExtension: "txt").flatMap { try? Data(contentsOf: $0) }.map { String(decoding: $0, as: UTF8.self) } ?? "")
+
+    init(_ text: String) {
+        let all = text.utf8.split(separator: UInt8(ascii: "\n"))
+        license = all.first.map { String(Substring($0)) } ?? ""
+        models.reserveCapacity(all.count); lines.reserveCapacity(all.count)
+        for line in all.dropFirst() {
+            let f = Self.fields(line)
+            guard f.count >= 4 else { continue }
+            let id = f.count > 4 ? UUID(uuidString: String(f[4])) ?? Self.id(f[0]) : Self.id(f[0])
+            models.append(.init(id: id, name: String(f[0]), source: String(f[1]))); lines[id] = Substring(line)
+        }
+    }
+    private static func fields(_ line: Substring.UTF8View) -> [Substring] { line.split(separator: UInt8(ascii: "\t"), omittingEmptySubsequences: false).map { Substring($0) } }
+
+    func profile(_ id: UUID) -> HeadphoneProfile? {
+        let kinds: [Character: CorrectionFilter.Kind] = ["P": .peaking, "L": .lowShelf, "H": .highShelf]
+        guard let line = lines[id] else { return nil }
+        let f = Self.fields(line.utf8)
+        guard let preamp = Double(f[2]) else { return nil }
+        let filters = f[3].split(separator: " ").compactMap { word -> CorrectionFilter? in
+            let v = word.dropFirst().split(separator: ",").compactMap { Double($0) }
+            guard v.count == 3, let letter = word.first, let kind = kinds[letter] else { return nil }
+            return .init(kind: kind, frequency: v[0], gain: v[1], q: v[2])
+        }
+        return HeadphoneProfile(id: id, name: String(f[0]), source: "\(f[1]), AutoEQ", preamp: preamp, filters: filters)
+    }
+    /// The same in every version, as long as the model keeps its name.
+    private static func id(_ name: Substring) -> UUID {
+        var h: (UInt64, UInt64) = (0xcbf29ce484222325, 0x84222325cbf29ce4)
+        for byte in name.utf8 { h.0 = (h.0 ^ UInt64(byte)) &* 0x100000001b3; h.1 = (h.1 &+ h.0) &* 0x9E3779B97F4A7C15 }
+        return withUnsafeBytes(of: (h.0.bigEndian, h.1.bigEndian)) { UUID(uuid: $0.load(as: uuid_t.self)) }
+    }
 }
 
 /// Parses the "ParametricEQ.txt" / "FixedBandEQ.txt" format produced by AutoEQ (also Equalizer APO):

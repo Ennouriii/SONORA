@@ -10,14 +10,25 @@ final class ConfigurationStore: @unchecked Sendable {
     var impulses: URL { folder.appendingPathComponent("Impulse Responses", isDirectory: true) }
     private let queue = DispatchQueue(label: "sawtone.persistence", qos: .utility)
     private var pending: DispatchWorkItem?
+    /// Whether this launch brought over the settings of SONORA.
+    private(set) var movedIn = false
 
     static var defaultFolder: URL {
         if let override = ProcessInfo.processInfo.environment["SAWTONE_DATA_DIR"] { return URL(fileURLWithPath: override, isDirectory: true) }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SawTone", isDirectory: true)
     }
 
-    init(folder: URL = ConfigurationStore.defaultFolder) {
+    /// Where this app kept its data before version 1.1.1, when it was called SONORA.
+    static var previousFolder: URL { defaultFolder.deletingLastPathComponent().appendingPathComponent("SONORA", isDirectory: true) }
+
+    /// On the first launch everything in `previous` is copied. The old folder stays as it is.
+    init(folder: URL = ConfigurationStore.defaultFolder, previous: URL? = nil) {
         self.folder = folder
+        let fm = FileManager.default
+        if let previous, !fm.fileExists(atPath: folder.path), fm.fileExists(atPath: previous.appendingPathComponent("configuration.json").path) {
+            try? fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            do { try fm.copyItem(at: previous, to: folder); movedIn = true } catch { try? fm.removeItem(at: folder) }
+        }
         for dir in [folder, backups, impulses] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
     }
 
@@ -44,6 +55,7 @@ final class ConfigurationStore: @unchecked Sendable {
         let migrated = try ConfigurationMigrator.migrate(json)
         guard migrated["sound"] is [String: Any] || migrated["settings"] is [String: Any] else { throw SawToneError("Not a SawTone configuration.") }
         var config = try JSONMerge.decode(Configuration.self, from: migrated, defaults: Configuration())
+        if version < 3 { config.separatePresetEffects() }
         config.sound.eq = config.sound.eq.validated()
         for i in config.presets.indices { config.presets[i].eq = config.presets[i].eq.validated() }
         return (config, version)

@@ -1,4 +1,4 @@
-//  ResponseGraph.swift — EQ curve computed from the running filters, with optional live spectrum.
+//  ResponseGraph.swift — what the running filters do: the total as a bold line, the headphone correction as a thin one.
 import SwiftUI
 
 enum GraphScale {
@@ -21,8 +21,10 @@ struct ResponseGraph: View {
 
     var body: some View {
         let eq = model.previewing?.eq ?? model.sound.eq, rate = model.engineInfo.sampleRate, channel = model.editingChannel
-        let curve = FrequencyResponse.combined(eq, channel: channel, at: Self.grid, sampleRate: rate)
-        let other = eq.linked ? nil : FrequencyResponse.combined(eq, channel: channel == .left ? .right : .left, at: Self.grid, sampleRate: rate)
+        let correction = model.sound.headphone.enabled ? model.selectedHeadphone.map { FrequencyResponse.correction($0, at: Self.grid, sampleRate: rate) } : nil
+        let curve = total(FrequencyResponse.combined(eq, channel: channel, at: Self.grid, sampleRate: rate), correction)
+        let other = eq.linked || !eq.enabled ? nil : total(FrequencyResponse.combined(eq, channel: channel == .left ? .right : .left, at: Self.grid, sampleRate: rate), correction)
+        let color = !eq.enabled && correction == nil ? Theme.tertiary : eq.enabled && channel == .right && !eq.linked ? Theme.right : Theme.accent
         GeometryReader { g in
             let w = g.size.width, h = g.size.height - 16
             ZStack(alignment: .topLeading) {
@@ -37,13 +39,24 @@ struct ResponseGraph: View {
                             ctx.stroke(p, with: .color(Theme.accent.opacity(selected ? 0.55 : 0.18)), lineWidth: 1)
                         }
                     }
+                    if let correction { ctx.stroke(path(correction, w, h), with: .color(Theme.headphones), style: .init(lineWidth: 1.2, lineJoin: .round)) }
                     if let other { ctx.stroke(path(other, w, h), with: .color(channel == .left ? Theme.right : Theme.accent), style: .init(lineWidth: 1.2, dash: [4, 3])) }
-                    ctx.stroke(path(curve, w, h), with: .color(!eq.enabled ? Theme.tertiary : channel == .right && !eq.linked ? Theme.right : Theme.accent), style: .init(lineWidth: 2, lineJoin: .round))
+                    ctx.stroke(path(curve, w, h), with: .color(color), style: .init(lineWidth: 2.6, lineJoin: .round))
                 }
                 if interactive { nodes(eq.bands(channel), eq.enabled, w, h, rate) }
+                if correction != nil { legend(color).frame(maxWidth: .infinity, alignment: .trailing) }
             }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("Equalizer frequency response")
+    }
+
+    /// The filters run one after the other, so their dB values add up.
+    private func total(_ eq: [Double], _ correction: [Double]?) -> [Double] { correction.map { zip(eq, $0).map(+) } ?? eq }
+    private func legend(_ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(color).frame(width: 14, height: 3); Text("Total")
+            Capsule().fill(Theme.headphones).frame(width: 14, height: 1.5).padding(.leading, 5); Text("Headphones")
+        }.font(.system(size: 9)).foregroundStyle(Theme.secondary).padding(.horizontal, 6).padding(.vertical, 3).background(Theme.well.opacity(0.8), in: RoundedRectangle(cornerRadius: 4)).padding(4).allowsHitTesting(false)
     }
 
     private func nodes(_ bands: [EQBand], _ on: Bool, _ w: CGFloat, _ h: CGFloat, _ rate: Double) -> some View {

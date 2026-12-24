@@ -5,15 +5,44 @@ import ServiceManagement
 import UserNotifications
 
 enum ShortcutAction: String, CaseIterable, Identifiable {
-    case toggleEngine, toggleEqualizer, toggleBypass, mute, volumeUp, volumeDown, nextPreset, previousPreset, emergencyBypass
+    case toggleEngine, toggleEqualizer, toggleHeadphones, toggleBypass, mute, volumeUp, volumeDown, nextPreset, previousPreset, emergencyBypass
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .toggleEngine: "Turn SawTone on or off"; case .toggleEqualizer: "Turn the equalizer on or off"; case .toggleBypass: "Compare with original sound"; case .mute: "Mute"
+        case .toggleEngine: "Turn SawTone on or off"; case .toggleEqualizer: "Turn the equalizer on or off"; case .toggleHeadphones: "Turn the headphone correction on or off"; case .toggleBypass: "Compare with original sound"; case .mute: "Mute"
         case .volumeUp: "Output gain up"; case .volumeDown: "Output gain down"; case .nextPreset: "Next preset"; case .previousPreset: "Previous preset"; case .emergencyBypass: "Emergency bypass"
         }
     }
     var number: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
+}
+
+/// Pages that open in the browser. SawTone itself never goes online.
+enum Website {
+    /// GitHub forwards this address, also after the project was renamed.
+    static let project = URL(string: "https://github.com/Ennouriii/SONORA")!
+    static let latest = project.appendingPathComponent("releases/latest")
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+}
+
+/// SONORA is what SawTone was called before version 1.1.1. macOS sees two different apps, and with both running every
+/// sound would be processed twice.
+@MainActor enum PreviousApp {
+    private static var running: [NSRunningApplication] { NSRunningApplication.runningApplications(withBundleIdentifier: "app.sonora.SONORA") }
+
+    /// Asks to quit SONORA if it is open, and waits for it.
+    static func offerToQuit() {
+        guard !running.isEmpty else { return }
+        let a = NSAlert()
+        a.messageText = "SONORA is still open"
+        a.informativeText = "SawTone is the new name of SONORA and replaces it. Your settings and presets have been copied. With both open, every sound would be processed twice.\n\nAfterwards you can move SONORA from the Applications folder to the Trash."
+        a.addButton(withTitle: "Quit SONORA"); a.addButton(withTitle: "Leave It Open")
+        NSApp.activate()
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        running.forEach { $0.terminate() }
+        let end = Date().addingTimeInterval(5)
+        while !running.isEmpty, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        running.forEach { $0.forceTerminate() }                                 // macOS removes its taps together with the process
+    }
 }
 
 /// System-wide hot keys through Carbon, which needs no Accessibility permission.

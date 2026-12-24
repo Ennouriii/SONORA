@@ -72,7 +72,9 @@ enum DelayAnalysis {
 
 /// Runs on its own thread: every step waits for Core Audio.
 final class LatencyTest: @unchecked Sendable {
-    struct Report: Equatable, Sendable { var results: [LatencyResult] = []; var best: LatencyResult?; var deviceUID = "", deviceName = "", text = "" }
+    struct Report: Equatable, Sendable { var results: [LatencyResult] = []; var best: LatencyResult?, everyday: LatencyResult?; var deviceUID = "", deviceName = "", text = "" }
+    /// `best` is the fastest setup that ran cleanly. `everyday` is the fastest with some reserve for a busy Mac.
+    static let everydayFrames = 128
     enum Event: Sendable { case progress(Double, String), finished(Report), failed(String) }
 
     static let setups: [LatencySetup] = [
@@ -80,6 +82,8 @@ final class LatencyTest: @unchecked Sendable {
         .init(route: .stream, frames: 256), .init(route: .stream, frames: 128), .init(route: .stream, frames: 64), .init(route: .stream, frames: 32),
         .init(route: .split, frames: 128), .init(route: .split, frames: 64), .init(route: .split, frames: 32)
     ]
+    /// For the offer in the small window: about half a minute.
+    static let quickSetups: [LatencySetup] = [.init(route: .mix, frames: 512), .init(route: .stream, frames: 128), .init(route: .split, frames: 128), .init(route: .stream, frames: 256)]
     private let engine: SystemAudioEngine
     private let outputUID: String?
     private let setups: [LatencySetup]
@@ -136,15 +140,19 @@ final class LatencyTest: @unchecked Sendable {
             results += tries
         }
         // The fastest clean one has to stay clean for longer. If it does not, the next one gets its chance.
-        var best: LatencyResult?
-        for candidate in results.filter(\.isStable).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(5) {
-            progress(Double(setups.count) / Double(setups.count + 2), "Checking \(candidate.setup.route.title.lowercased()), \(candidate.setup.frames) frames for longer")
-            var r = try measure(candidate.setup, sound, own, device, exact: exact, seconds: longRun)
-            if r.isStable { checkStutter(&r) }
-            results.append(r)
-            if r.isStable { best = r; break }
+        func confirm(from frames: Int, step: Int) throws -> LatencyResult? {
+            for candidate in results.filter({ $0.isStable && $0.setup.frames >= frames }).sorted(by: { ($0.delayMs, $0.setup.route == .mix ? 0 : 1) < ($1.delayMs, $1.setup.route == .mix ? 0 : 1) }).prefix(5) {
+                progress(Double(setups.count + step) / Double(setups.count + 2), "Checking \(candidate.setup.route.title.lowercased()), \(candidate.setup.frames) frames for longer")
+                var r = try measure(candidate.setup, sound, own, device, exact: exact, seconds: longRun)
+                if r.isStable { checkStutter(&r) }
+                results.append(r)
+                if r.isStable { return r }
+            }
+            return nil
         }
-        return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: otherSound, missing: engine.missingSound()))
+        let best = try confirm(from: 0, step: 0)
+        let everyday = (best?.usedFrames ?? 0) >= Self.everydayFrames ? best : try confirm(from: Self.everydayFrames, step: 1)
+        return Report(results: results, best: best, everyday: everyday, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, everyday, device, otherSound: otherSound, missing: engine.missingSound()))
     }
 
     private func measure(_ setup: LatencySetup, _ sound: AudioObjectID, _ own: AudioObjectID, _ device: OutputDevice, exact: Bool, seconds: Double) throws -> LatencyResult {
@@ -219,7 +227,7 @@ final class LatencyTest: @unchecked Sendable {
         player?.terminate()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sawtone-latency-test.wav")
         if soundFile == nil {
-            let seconds = Double(setups.count) * (shortRun + 5) * 1.5 + 5 * (longRun + 5) + 20
+            let seconds = Double(setups.count) * (shortRun + 5) * 1.5 + 10 * (longRun + 5) + 20
             try Self.noise(seconds: Int(seconds), rate: Int(rate)).write(to: url); soundFile = url
         }
         let p = Process()
@@ -283,7 +291,7 @@ final class LatencyTest: @unchecked Sendable {
 
     // MARK: Report
 
-    static func text(_ results: [LatencyResult], _ best: LatencyResult?, _ d: OutputDevice, otherSound: Bool, missing: [MissingSound] = []) -> String {
+    static func text(_ results: [LatencyResult], _ best: LatencyResult?, _ everyday: LatencyResult?, _ d: OutputDevice, otherSound: Bool, missing: [MissingSound] = []) -> String {
         func sysctl(_ name: String) -> String {
             var size = 0; sysctlbyname(name, nil, &size, nil, 0)
             var b = [CChar](repeating: 0, count: max(size, 1)); sysctlbyname(name, &b, &size, nil, 0); return String(cString: b)
@@ -303,7 +311,8 @@ final class LatencyTest: @unchecked Sendable {
             }
             lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")) + (r.stutter.map { "; after a stutter of the player \($0)" } ?? ""))
         }
-        lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.delayMs)) ms added by SawTone" } ?? "No setup ran cleanly.", ""]
+        func line(_ name: String, _ r: LatencyResult) -> String { "\(name): \(r.setup.route.rawValue), \(r.usedFrames) frames, \(f(r.delayMs)) ms added by SawTone" }
+        lines += ["", best.map { line("Fastest clean setup", $0) } ?? "No setup ran cleanly."] + (everyday.map { [line("Recommended for every day", $0)] } ?? []) + [""]
         lines.append("Sound that went missing since SawTone was opened (this test provokes it on purpose):" + (missing.isEmpty ? " none" : ""))
         lines += missing.map(\.text); lines += ["", "Values reported by macOS, in frames"]
         lines += results.filter { !$0.hardware.isEmpty }.map { "\($0.setup.route.rawValue) \($0.setup.frames): \($0.hardware)" }

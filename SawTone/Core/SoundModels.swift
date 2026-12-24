@@ -75,25 +75,40 @@ struct EQSettings: Codable, Hashable {
 
 // MARK: - Effects
 
+/// An effect with a switch. `init()` is its off state with the usual values.
+protocol Effect: Codable, Hashable { var enabled: Bool { get set }; init() }
+
 struct EffectsSettings: Codable, Hashable {
-    struct Bass: Codable, Hashable { var enabled = false; var gain = 6.0; var frequency = 90.0 }
-    struct Clarity: Codable, Hashable { var enabled = false; var amount = 0.5 }
-    struct Treble: Codable, Hashable { var enabled = false; var gain = 4.0; var frequency = 8000.0 }
-    struct Loudness: Codable, Hashable { var enabled = false; var amount = 0.6 }
-    struct Compressor: Codable, Hashable { var enabled = false; var threshold = -18.0; var ratio = 3.0; var attack = 10.0; var release = 120.0; var makeup = 3.0 }
-    struct Leveler: Codable, Hashable { var enabled = false; var target = -18.0; var speed = 0.4; var maxGain = 12.0 }
-    struct Night: Codable, Hashable { var enabled = false; var amount = 0.5 }
-    struct Voice: Codable, Hashable { var enabled = false; var highPass = 100.0; var presence = 4.0 }
-    struct Stereo: Codable, Hashable { var enabled = false; var midGain = 0.0; var sideGain = 0.0; var monoBass = 0.0 }
+    struct Bass: Effect { var enabled = false; var gain = 6.0; var frequency = 90.0 }
+    struct Clarity: Effect { var enabled = false; var amount = 0.5 }
+    struct Treble: Effect { var enabled = false; var gain = 4.0; var frequency = 8000.0 }
+    struct Loudness: Effect { var enabled = false; var amount = 0.6 }
+    struct Compressor: Effect { var enabled = false; var threshold = -18.0; var ratio = 3.0; var attack = 10.0; var release = 120.0; var makeup = 3.0 }
+    struct Leveler: Effect { var enabled = false; var target = -18.0; var speed = 0.4; var maxGain = 12.0 }
+    struct Night: Effect { var enabled = false; var amount = 0.5 }
+    struct Voice: Effect { var enabled = false; var highPass = 100.0; var presence = 4.0 }
+    struct Stereo: Effect { var enabled = false; var midGain = 0.0; var sideGain = 0.0; var monoBass = 0.0 }
 
     var bass = Bass(), clarity = Clarity(), treble = Treble(), loudness = Loudness()
     var compressor = Compressor(), leveler = Leveler(), night = Night(), voice = Voice(), stereo = Stereo()
 
-    var activeNames: [String] {
-        let all: [(Bool, String)] = [(leveler.enabled, "Auto Level"), (bass.enabled, "Bass Boost"), (clarity.enabled, "Clarity"), (treble.enabled, "Treble"), (loudness.enabled, "Loudness"),
-                                     (voice.enabled, "Voice"), (compressor.enabled, "Compressor"), (night.enabled, "Night Mode"), (stereo.enabled, "Stereo")]
-        return all.filter(\.0).map(\.1)
+    var activeNames: [String] { EffectPart.all.filter { $0.isOn(self) }.map(\.name) }
+}
+
+/// One of the nine effects, for code that treats them all alike.
+struct EffectPart {
+    let name: String
+    let isOn: (EffectsSettings) -> Bool
+    let equal: (EffectsSettings, EffectsSettings) -> Bool
+    let copy: (_ from: EffectsSettings, _ to: inout EffectsSettings) -> Void
+    let turnOff: (inout EffectsSettings) -> Void
+
+    init<T: Effect>(_ name: String, _ key: WritableKeyPath<EffectsSettings, T>) {
+        self.name = name
+        isOn = { $0[keyPath: key].enabled }; equal = { $0[keyPath: key] == $1[keyPath: key] }; copy = { $1[keyPath: key] = $0[keyPath: key] }; turnOff = { $0[keyPath: key].enabled = false }
     }
+    static let all: [EffectPart] = [.init("Auto Level", \.leveler), .init("Bass Boost", \.bass), .init("Clarity", \.clarity), .init("Treble", \.treble), .init("Loudness", \.loudness),
+                                    .init("Voice", \.voice), .init("Compressor", \.compressor), .init("Night Mode", \.night), .init("Stereo", \.stereo)]
 }
 
 struct LimiterSettings: Codable, Hashable { var enabled = true; var ceiling = -0.3; var release = 80.0 }
@@ -124,7 +139,25 @@ struct ChannelSettings: Codable, Hashable {
 struct HeadphoneSelection: Codable, Hashable { var enabled = false; var profileID: UUID? }
 struct ConvolutionSettings: Codable, Hashable { var enabled = false; var fileName: String?; var mix = 1.0; var normalize = true }
 
+/// What a preset switches on besides its EQ. Everything else in here is in its off state.
+struct PresetEffects: Codable, Hashable {
+    var effects = EffectsSettings()
+    var spatial = SpatialSettings()
+
+    /// Nil for a preset that is only an EQ curve.
+    init?(_ preset: Preset) {
+        let e = preset.effects ?? .init()
+        for part in EffectPart.all where part.isOn(e) { part.copy(e, &effects) }
+        if let s = preset.spatial, s.enabled { spatial = s }
+        if isEmpty { return nil }
+    }
+    var isEmpty: Bool { effects == .init() && spatial == .init() }
+}
+
 /// Everything that shapes sound. Device profiles store one of these.
+///
+/// `effects` and `spatial` are the user's own and stay when another preset is chosen. What a preset brings along is kept
+/// apart in `presetEffects`, so it can leave together with the preset.
 struct SoundProfile: Codable, Hashable {
     var eq = EQSettings()
     var effects = EffectsSettings()
@@ -132,11 +165,48 @@ struct SoundProfile: Codable, Hashable {
     var channels = ChannelSettings()
     var headphone = HeadphoneSelection()
     var convolution = ConvolutionSettings()
+    var presetEffects: PresetEffects?
 
+    /// Replaces the EQ and the previous preset's effects, and switches the equalizer on. Nothing else changes.
     mutating func apply(_ preset: Preset) {
-        eq = preset.eq.validated()
-        if let e = preset.effects { effects = e }
-        if let s = preset.spatial { spatial = s }
+        eq = preset.eq.validated(); eq.enabled = true
+        presetEffects = PresetEffects(preset)
+    }
+    func matches(_ preset: Preset) -> Bool {
+        var e = eq; e.enabled = preset.eq.enabled
+        return e == preset.eq.validated() && presetEffects == PresetEffects(preset)
+    }
+
+    /// What is heard: the user's own effects, and those of the preset while the equalizer is on. Where both have the same
+    /// effect, the user's settings count.
+    var allEffects: EffectsSettings {
+        var out = effects
+        if eq.enabled, let p = presetEffects { for part in EffectPart.all where part.isOn(p.effects) && !part.isOn(effects) { part.copy(p.effects, &out) } }
+        return out
+    }
+    var allSpatial: SpatialSettings { eq.enabled && !spatial.enabled ? presetEffects.flatMap { $0.spatial.enabled ? $0.spatial : nil } ?? spatial : spatial }
+
+    /// Whatever the user changes becomes their own, also if a preset had brought it along.
+    mutating func edit(effects new: EffectsSettings) {
+        let old = allEffects
+        for part in EffectPart.all where !part.equal(old, new) {
+            part.copy(new, &effects)
+            if var p = presetEffects { part.copy(.init(), &p.effects); presetEffects = p.isEmpty ? nil : p }
+        }
+    }
+    mutating func edit(spatial new: SpatialSettings) {
+        guard new != allSpatial else { return }
+        spatial = new
+        if var p = presetEffects { p.spatial = .init(); presetEffects = p.isEmpty ? nil : p }
+    }
+
+    /// Up to configuration version 2, a preset wrote its effects over the user's own. This takes them apart again.
+    mutating func separate(_ preset: Preset) {
+        guard presetEffects == nil, let p = PresetEffects(preset) else { return }
+        var mine = p
+        for part in EffectPart.all where part.isOn(p.effects) { if part.equal(p.effects, effects) { part.copy(.init(), &effects) } else { part.copy(.init(), &mine.effects) } }
+        if p.spatial.enabled { if p.spatial == spatial { spatial = .init() } else { mine.spatial = .init() } }
+        presetEffects = mine.isEmpty ? nil : mine
     }
 }
 

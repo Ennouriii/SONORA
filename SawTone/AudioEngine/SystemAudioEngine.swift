@@ -84,7 +84,6 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var stalledTicks = 0
     private var playbackAsked = Date.distantPast
     private var playbackHeardOf: Date?
-    private var insertLatency = 0.0
     private var quietSince = Date()
     private var lastHeard: UInt64 = 0
     private let playbackEvents: PropertyListeners
@@ -143,19 +142,6 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     func update(options new: Options) { queue.async { [self] in guard new != options else { return }; options = new; info.relief = 1; rejected = [:]; losses = []; if wanted { scheduleRestart("Applying audio settings", after: 0) } } }
     func update(plan new: TapPlan) { queue.async { [self] in apply(new) } }
-    func setInsertLatency(_ seconds: Double) { queue.async { [self] in insertLatency = seconds; publishLatency() } }
-    /// Swaps the plugin insert and waits until the audio thread has let go of the old one.
-    func setInsert(_ render: STInsertRender?, _ context: UnsafeMutableRawPointer?, released: @escaping () -> Void) {
-        queue.async { [self] in
-            st_kernel_set_insert(kernel, render, context)
-            if procID == nil || info.idle { st_kernel_snap(kernel) }
-            let deadline = Date().addingTimeInterval(1)
-            while !st_kernel_insert_settled(kernel), Date() < deadline { usleep(2000) }
-            if !st_kernel_insert_settled(kernel) { teardown(); st_kernel_snap(kernel); scheduleRestart("Reloading plugins", after: 0) }
-            st_kernel_collect(kernel)
-            released()
-        }
-    }
     func perform(_ work: @escaping (OpaquePointer) -> Void) { queue.async { [self] in work(kernel); if procID == nil || info.idle { st_kernel_snap(kernel) }; publishLatency() } }
     func currentInfo() -> Info { snapshotLock.lock(); defer { snapshotLock.unlock() }; return snapshot }
     func stats() -> STIOStats { var s = STIOStats(); st_io_read_stats(io, &s); return s }
@@ -544,7 +530,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         let estimate = player.map { 2 * info.bufferFrames + device.object.safetyFrames(kAudioObjectPropertyScopeInput) + $0.device.safetyFrames(kAudioObjectPropertyScopeOutput) } ?? device.roundTripFrames
         let frames = (shownSpan > 0 ? Double(shownSpan) : Double(estimate)) + Double(st_kernel_latency_frames(kernel))
         let tuned = options.tuned[d.uid].map { $0.route == info.route ? $0.unreportedMs : 0 } ?? 0
-        info.addedMs = max((frames / info.sampleRate + insertLatency) * 1000 + tuned, 0)
+        info.addedMs = max(frames / info.sampleRate * 1000 + tuned, 0)
         info.latencyMs = info.addedMs + Double(d.latencyFrames) / info.sampleRate * 1000
         publish()
     }

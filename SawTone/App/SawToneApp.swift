@@ -20,6 +20,7 @@ private struct SawToneCommands: Commands {
     let delegate: AppDelegate
     var body: some Commands {
         let model = delegate.model
+        CommandGroup(after: .appInfo) { Button("Check for Updates…") { NSWorkspace.shared.open(Website.latest) } }
         CommandGroup(replacing: .newItem) {
             Button("Save as Preset…") { SavePresetPrompt.run(model) }.keyboardShortcut("s")
             Button("Import Presets…") { model.importPresets() }.keyboardShortcut("o")
@@ -36,7 +37,7 @@ private struct SawToneCommands: Commands {
             Button("Main Window") { delegate.showMainWindow() }.keyboardShortcut("0")
             Divider()
             ForEach(Array(AppSection.allCases.enumerated()), id: \.element) { i, s in
-                if i < 9 { Button(s.title) { delegate.showStudio(s) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)"))) } else { Button(s.title) { delegate.showStudio(s) } }
+                Button(s.title) { delegate.showStudio(s) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
         }
     }
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         guard !Self.isTesting else { return }
         if model.settings.menuBarOnly { NSApp.setActivationPolicy(.accessory) }
+        PreviousApp.offerToQuit()
         model.start()
         #if DEBUG
         if DebugSnapshots.runIfRequested(self) { return }
