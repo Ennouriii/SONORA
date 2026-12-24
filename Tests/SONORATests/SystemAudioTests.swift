@@ -89,6 +89,16 @@ final class SystemAudioTests: XCTestCase {
     private func apply(_ s: SoundProfile = .init(), master: MasterSettings = .init(limiter: .init(enabled: false)), bypass: Bool = false, sources: [KernelParameters.Source] = []) { var p = KernelParameters.build(sound: s, master: master, bypass: bypass, headphone: nil, sources: sources); sn_kernel_set_params(engine.kernel, &p); Thread.sleep(forTimeInterval: 0.3) }
     /// The virtual Mac now and then stalls for a moment, which spoils a single reading. A real error persists.
     private func expect(_ target: Double, _ what: String, accuracy: Double = 0.05, _ gain: () -> Double) { var g = gain(); for _ in 0..<3 where !(abs(g - target) <= accuracy) { g = gain() }; XCTAssertEqual(g, target, accuracy: accuracy, abs(g - target) <= accuracy ? what : "\(what); \(engine.stats()); missing: \(engine.missingSound().map(\.text))") }
+    /// Repeats a reading for up to 12 s. A listener that does not even hear the player proves nothing about SONORA and is
+    /// replaced. If no listener ever hears the player, the result is not a number.
+    private func lastingGain(_ target: Double, _ ids: [AudioObjectID]) throws -> Double {
+        let end = Date().addingTimeInterval(12); var g = Double.nan, ears = try listen(ids)
+        repeat {
+            let l = ears.levels(1000, 0.5); g = l[0] > -60 ? l[1] - l[0] : .nan
+            if g.isNaN { print("MEASURED a listener that heard nothing was replaced"); ears.stop(); ears = try listen(ids) }
+        } while !(abs(g - target) <= 0.05) && Date() < end
+        return g
+    }
     private func eq(_ gain: Double, band: Int = 5) -> SoundProfile { var s = SoundProfile(); s.eq.update(band, channel: .left) { $0.gain = gain }; return s }
     /// What macOS itself reports about the engine's taps.
     private func engineTaps() -> [CATapDescription] {
@@ -271,7 +281,7 @@ final class SystemAudioTests: XCTestCase {
             setRate(other); let alone = try play(tone(1000)), control = try listen([alone]).levels(1000)[0]; players.last?.terminate(); setRate(d.sampleRate)
             guard control > -27, control < -25 else { notes.append("\(d.name): no sound at \(other) Hz even without SONORA (\(control) dB)"); continue }
             let a = try play(tone(1000)); apply(eq(6)); startActive(); setRate(other); wait("engine at \(other) Hz") { engine.currentInfo().sampleRate == other && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 1)
-            let l = try listen([a, own()]).levels(1000); print("MEASURED sample rate change on \(d.name): \(d.sampleRate) -> \(other) Hz, +6 dB band -> \(String(format: "%+.3f", l[1] - l[0])) dB"); XCTAssertEqual(l[1] - l[0], 6, accuracy: 0.05); engine.stopNow(); setRate(d.sampleRate); return
+            let g = try lastingGain(6, [a, own()]); print("MEASURED sample rate change on \(d.name): \(d.sampleRate) -> \(other) Hz, +6 dB band -> \(String(format: "%+.3f", g)) dB"); XCTAssertEqual(g, 6, accuracy: 0.05); engine.stopNow(); setRate(d.sampleRate); return
         }
         print("MEASURED sample rate change: not testable here: \(notes.joined(separator: "; "))"); throw XCTSkip(notes.joined(separator: "; "))
     }
@@ -287,8 +297,7 @@ final class SystemAudioTests: XCTestCase {
     /// Waits until the app's own output carries the tone at the expected gain.
     private func expectGain(_ target: Double, source: AudioObjectID, app: Process, _ what: String) throws {
         wait("\(what): audio object") { AudioProcess.object(for: app.processIdentifier) != nil }
-        let ears = try listen([source, XCTUnwrap(AudioProcess.object(for: app.processIdentifier))]), end = Date().addingTimeInterval(12); var g = 0.0
-        repeat { let l = ears.levels(1000, 0.5); g = l[1] - l[0] } while abs(g - target) > 0.05 && Date() < end
+        let g = try lastingGain(target, [source, XCTUnwrap(AudioProcess.object(for: app.processIdentifier))])
         XCTAssertEqual(g, target, accuracy: 0.05, what); print("MEASURED packaged app, \(what): \(String(format: "%+.3f", g)) dB")
     }
     private func ps(_ field: String, _ pid: Int32) throws -> String { let p = Process(), o = Pipe(); p.executableURL = URL(fileURLWithPath: "/bin/ps"); p.arguments = ["-o", field + "=", "-p", "\(pid)"]; p.standardOutput = o; try p.run(); let d = o.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
