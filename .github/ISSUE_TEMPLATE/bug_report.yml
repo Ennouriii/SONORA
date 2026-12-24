@@ -1,0 +1,51 @@
+name: Report a problem
+description: Something in SawTone does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at [Troubleshooting](../blob/main/docs/TROUBLESHOOTING.md) first. No sound at all? Press ⇧⌘Esc or quit SawTone, and macOS plays everything directly.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: output
+    attributes:
+      label: Where does the sound play?
+      options:
+        - Mac speakers
+        - Wired headphones
+        - Bluetooth
+        - USB
+        - HDMI or DisplayPort
+        - AirPlay
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      description: "Apple menu → About This Mac"
+      placeholder: MacBook Pro 13", M1, macOS 26.7.3
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SawTone version
+      description: "Studio → Settings, at the top"
+      placeholder: 1.1.1
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: |
+        For crackling, delay or missing sound, run Studio → Settings → Measure Latency… and attach the report. It contains your Mac model and the names of your audio devices. Look through it before you post it: everything here is public. Screenshots help too.

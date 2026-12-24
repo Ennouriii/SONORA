@@ -8,6 +8,9 @@ on:
       - 'arena/**'
     paths-ignore:       # nothing to compile, and Mac minutes are expensive
       - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
       - 'release/**'
       - 'test-builds/**'
 

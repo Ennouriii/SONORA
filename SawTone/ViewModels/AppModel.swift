@@ -169,7 +169,7 @@ final class AppModel {
         message = stopped ? nil : .init(title: "Core Audio is not responding", body: "SawTone disconnects as soon as it answers. If you hear nothing, quit SawTone: macOS then plays every app directly.")
     }
 
-    private func engineChanged(_ info: SystemAudioEngine.Info) {
+    func engineChanged(_ info: SystemAudioEngine.Info) {
         let old = engineInfo
         engineInfo = info
         if info.state != old.state { stateSince = Date() }

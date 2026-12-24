@@ -53,6 +53,11 @@ struct OutputDevice: Identifiable, Hashable {
     /// data sources; those get separate profiles.
     var key: String { transport == .headphones ? uid + "#headphones" : uid }
 
+    #if DEBUG
+    /// A device that does not exist, for tests.
+    init(uid: String, transport: DeviceTransport) { id = 0; self.uid = uid; name = uid; manufacturer = ""; self.transport = transport; sampleRate = 48000; channels = 2; latencyFrames = 0; isAggregate = false }
+    #endif
+
     init?(_ id: AudioObjectID) {
         let o = AudioObject(id: id)
         guard o.isValid, let uid = o.getString(kAudioDevicePropertyDeviceUID) else { return nil }

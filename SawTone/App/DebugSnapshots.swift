@@ -4,7 +4,10 @@
 import SwiftUI
 
 /// Keeps its full size on the small screen of a virtual Mac.
-final class UnboundWindow: NSWindow { override func constrainFrameRect(_ r: NSRect, to _: NSScreen?) -> NSRect { r } }
+final class UnboundWindow: NSWindow {
+    override func constrainFrameRect(_ r: NSRect, to _: NSScreen?) -> NSRect { r }
+    override var backingScaleFactor: CGFloat { 2 }      // sharp text in the pictures
+}
 
 @MainActor enum DebugSnapshots {
     static let folder = ProcessInfo.processInfo.environment["SAWTONE_SNAPSHOTS"]
@@ -29,6 +32,7 @@ final class UnboundWindow: NSWindow { override func constrainFrameRect(_ r: NSRe
             let w = NSWindow(contentRect: menu.frame, styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = menu; w.orderFront(nil)
             await wait(1); save(w, folder, "menubar")
             w.orderOut(nil)
+            AboutPanel.show(); await wait(1); if let about = NSApp.keyWindow, about !== main { save(about, folder, "about"); about.close() }
             await cpu(main, "small window"); model.soundPage = .equalizer; await cpu(delegate.showStudio(.sound), "Studio equalizer"); model.soundPage = .levels; await cpu(delegate.showStudio(.sound), "Studio levels")
             // The short test, as the offer in the small window starts it.
             main.makeKeyAndOrderFront(nil); let offered = model.latencyOffer != nil, asked = Date(); model.measureLatency(quick: true)

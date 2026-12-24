@@ -20,7 +20,10 @@ private struct SawToneCommands: Commands {
     let delegate: AppDelegate
     var body: some Commands {
         let model = delegate.model
-        CommandGroup(after: .appInfo) { Button("Check for Updates…") { NSWorkspace.shared.open(Website.latest) } }
+        CommandGroup(replacing: .appInfo) {
+            Button("About SawTone") { AboutPanel.show() }
+            Button("Check for Updates…") { NSWorkspace.shared.open(Website.latest) }
+        }
         CommandGroup(replacing: .newItem) {
             Button("Save as Preset…") { SavePresetPrompt.run(model) }.keyboardShortcut("s")
             Button("Import Presets…") { model.importPresets() }.keyboardShortcut("o")

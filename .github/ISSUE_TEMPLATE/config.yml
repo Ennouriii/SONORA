@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/Ennouriii/SONORA/blob/main/docs/TROUBLESHOOTING.md
+    about: The most common problems and how to solve them

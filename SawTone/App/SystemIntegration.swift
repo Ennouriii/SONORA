@@ -26,6 +26,14 @@ enum Website {
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 }
 
+@MainActor enum AboutPanel {
+    static var text: String { Bundle.main.url(forResource: "Licenses", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
+    static func show() {
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: text, attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 11)])])
+        NSApp.activate()
+    }
+}
+
 /// SONORA is what SawTone was called before version 1.1.1. macOS sees two different apps, and with both running every
 /// sound would be processed twice.
 @MainActor enum PreviousApp {

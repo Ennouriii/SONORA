@@ -13,6 +13,7 @@ struct SettingsView: View {
     }
     private var about: some View {
         Panel(title: "SawTone \(Website.version)", trailing: {
+            Button("Licenses") { AboutPanel.show() }.buttonStyle(QuietButton())
             Button("Website") { NSWorkspace.shared.open(Website.project) }.buttonStyle(QuietButton())
             Button("Check for Updates…") { NSWorkspace.shared.open(Website.latest) }.buttonStyle(QuietButton()).help("Opens the download page in your browser")
         }) {

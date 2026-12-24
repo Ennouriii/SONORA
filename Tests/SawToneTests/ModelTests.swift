@@ -98,6 +98,21 @@ final class ModelTests: XCTestCase {
         m.saveAsPreset("Mine"); XCTAssertFalse(m.isPresetModified); m.applyPreset(try id("flat")); m.effects.treble.enabled = false; XCTAssertEqual(m.effects.activeNames, [])
         m.applyPreset(try XCTUnwrap(m.presets.first { $0.name == "Mine" }?.id)); XCTAssertEqual(Set(m.effects.activeNames), ["Voice", "Treble"]); XCTAssertEqual(m.sound.headphone, headphone)
     }
+    @MainActor func testEveryOutputKeepsItsHeadphones() throws {
+        let m = AppModel(store: ConfigurationStore(folder: folder)), all = HeadphoneDatabase.bundled.models
+        func plug(_ uid: String, _ t: DeviceTransport) { var i = m.engineInfo; i.device = OutputDevice(uid: uid, transport: t); m.engineChanged(i) }
+        let sony = HeadphoneSelection(enabled: true, profileID: all[10].id), buds = HeadphoneSelection(enabled: true, profileID: all[20].id)
+        // One device with a speaker and a jack counts as two outputs.
+        plug("built-in", .headphones); m.sound.headphone = sony
+        plug("built-in", .builtIn); XCTAssertFalse(m.sound.headphone.enabled, "speakers get no correction"); XCTAssertNil(m.sound.headphone.profileID)
+        plug("bluetooth", .bluetooth); m.sound.headphone = buds; m.applyPreset(try XCTUnwrap(m.presets.first { $0.factoryKey == "jazz" }?.id))
+        plug("built-in", .headphones); XCTAssertEqual(m.sound.headphone, sony); XCTAssertEqual(m.activePreset?.factoryKey, "jazz", "only the correction changes")
+        plug("bluetooth", .bluetooth); XCTAssertEqual(m.sound.headphone, buds); m.sound.headphone.enabled = false
+        plug("built-in", .builtIn); plug("bluetooth", .bluetooth); XCTAssertEqual(m.sound.headphone, .init(enabled: false, profileID: all[20].id), "switched off stays off")
+    }
+    func testLicensesAreInTheApp() async {
+        let text = await AboutPanel.text; XCTAssertTrue(text.contains("PolyForm Noncommercial")); XCTAssertTrue(text.contains("Copyright (c) 2018-2022 Jaakko Pasanen")); XCTAssertTrue(text.contains("Permission is hereby granted"))
+    }
     /// Before version 1.1.1 a preset wrote its effects over the user's own.
     func testMigrationTakesPresetEffectsApart() throws {
         let store = ConfigurationStore(folder: folder); var c = Configuration(); let podcast = try XCTUnwrap(c.presets.first { $0.factoryKey == "podcast" })
