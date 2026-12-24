@@ -135,16 +135,16 @@ final class ModelTests: XCTestCase {
         }
     }
     /// Plays `power(t)` through the guard's two decisions, as the engine does. `share` of it reaches the engine until the
-    /// first repair. The new tap hears everything, `late` seconds later. Returns when something was found missing.
-    private func alarms(_ seconds: Double, late: Double = 0.06, share: (Double) -> Double = { _ in 1 }, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
+    /// repair that works, the first one unless `repairs` says otherwise. The new tap hears everything, `late` seconds later. Returns when something was found missing.
+    private func alarms(_ seconds: Double, late: Double = 0.06, repairs: Int = 1, share: (Double) -> Double = { _ in 1 }, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
         var watch = SoundWatch(), check: SoundCheck?, heard = 0.0, reference = 0.0, began = 0.0, found: [Double] = [], checks = 0
         for step in 0..<Int(seconds * 1000) {
-            let t = Double(step) / 1000; heard += power(t) * (found.isEmpty ? share(t) : 1) / 1000
+            let t = Double(step) / 1000; heard += power(t) * (found.count < repairs ? share(t) : 1) / 1000
             if check != nil, t - began > 0.05 + late { reference += power(t - late) / 1000 }
             guard step % 100 == 0 else { continue }
             if var c = check {
                 _ = watch.add(time: t, heard: heard, checking: true); let v = c.add(time: t, heard: heard, reference: reference); check = v == nil ? c : nil
-                if let v { watch.checked(time: t, wasMissing: v == .missing); if v == .missing { found.append(t) } }
+                if let v { watch.checked(time: t, wasMissing: v == .missing); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
             } else if watch.add(time: t, heard: heard) != nil { watch.checkStarts(time: t); check = SoundCheck(); reference = 0; began = t; checks += 1 }
         }
         return (found, checks)
@@ -162,6 +162,15 @@ final class ModelTests: XCTestCase {
             if t < 8 { return Int(t * 10) % 7 < 2 ? 0.005 : 0 }
             if t < 12.4 { return 0.00125 }
             return t < 12.8 ? 0 : 0.0025
+        }
+        // A repair that fails is noticed, and one that works is recognized.
+        for share in [0.0, 0.5, 0.7] {
+            let r = alarms(60, repairs: 2, share: { $0 > 20 ? share : 1 }) { _ in 0.0025 }.found
+            XCTAssertEqual(r.count, 2, "\(share) left, the first repair fails"); XCTAssertLessThan((r.last ?? 99) - (r.first ?? 0), 5, "\(share) left, the first repair fails")
+        }
+        for works in [true, false] {
+            var w = SoundWatch(); w.repairStarts(level: 0.002); for i in 0..<20 { _ = w.add(time: Double(i) * 0.1, heard: Double(i) * (works ? 0.00025 : 0.0001)) }
+            XCTAssertEqual(w.repairWorked, works)
         }
         // Right after a check. An earlier version ignored drops at that time, and the app was gone for half a minute.
         for k in 0..<20 {

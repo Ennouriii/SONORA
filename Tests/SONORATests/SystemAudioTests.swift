@@ -84,7 +84,7 @@ final class SystemAudioTests: XCTestCase {
         wait("afplay visible") { AudioProcess.object(for: p.processIdentifier) != nil }; Thread.sleep(forTimeInterval: 0.5); return AudioProcess.object(for: p.processIdentifier)!
     }
     private func own() throws -> AudioObjectID { try XCTUnwrap(AudioProcess.object(for: getpid())) }
-    private func wait(_ what: String, _ timeout: Double = 10, _ condition: () -> Bool) { let end = Date().addingTimeInterval(timeout); while !condition(), Date() < end { Thread.sleep(forTimeInterval: 0.02) }; XCTAssertTrue(condition(), "timed out: \(what); state \(engine.currentInfo())") }
+    private func wait(_ what: String, _ timeout: Double = 10, _ condition: () -> Bool) { let end = Date().addingTimeInterval(timeout); while !condition(), Date() < end { Thread.sleep(forTimeInterval: 0.02) }; XCTAssertTrue(condition(), "timed out: \(what); missing: \(condition() ? [] : engine.missingSound().map(\.text)); state \(engine.currentInfo())") }
     private func startActive(_ options: SystemAudioEngine.Options = .init(), plan: TapPlan = .init()) { engine.start(options, plan: plan); wait("engine active") { engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 0.4) }
     private func apply(_ s: SoundProfile = .init(), master: MasterSettings = .init(limiter: .init(enabled: false)), bypass: Bool = false, sources: [KernelParameters.Source] = []) { var p = KernelParameters.build(sound: s, master: master, bypass: bypass, headphone: nil, sources: sources); sn_kernel_set_params(engine.kernel, &p); Thread.sleep(forTimeInterval: 0.3) }
     /// The virtual Mac now and then stalls for a moment, which spoils a single reading. A real error persists.

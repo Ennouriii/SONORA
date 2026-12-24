@@ -19,13 +19,25 @@ struct SoundWatch {
     private var began = -Double.infinity            // when that check started
     private var fell: Double?                       // the level before a drop that nothing has explained yet
     private var silentWait = 10.0, eager = false
+    private var goal: Double?                       // the level that the last repair has to bring back
+    private var repaired: (time: Double, heard: Double)?
+    /// Whether the last repair brought the sound back.
+    private(set) var repairWorked = false
 
-    mutating func reset() { self = SoundWatch() }
+    /// For a new start. A repair can be one, and still has to prove itself.
+    mutating func reset() { let old = self; self = SoundWatch(); goal = old.goal; repairWorked = old.repairWorked; eager = old.eager }
+    /// A repair that fails leaves the sound as low as it was. That is not another drop, so it has to be looked for.
+    mutating func repairStarts(level: Double) { goal = level; repaired = nil; repairWorked = false }
     /// Ten times a second, also during a check: whatever goes missing then is missing in the new tap as well, so it
     /// takes another check to find it. That is why a drop is remembered until the sound is back or was checked.
     mutating func add(time: Double, heard: Double, checking: Bool = false) -> Reason? {
         history.append((time, heard)); if history.count > 14 { history.removeFirst() }
         let since = time - (lastCheck ?? time); if lastCheck == nil { lastCheck = time }
+        if let goal {
+            if let then = repaired {
+                if time - then.time > 1 { repairWorked = (heard - then.heard) / (time - then.time) >= goal; if !repairWorked { fell = goal }; self.goal = nil }
+            } else { repaired = (time, heard) }
+        }
         guard history.count == 14 else { return nil }
         let a = history[0], b = history[10], c = history[13]
         let before = (b.heard - a.heard) / (b.time - a.time), now = (c.heard - b.heard) / (c.time - b.time)
@@ -50,6 +62,8 @@ struct SoundCheck {
     private var suspicious = 0
     /// What the new tap and the engine received, in full-scale seconds, and for how long.
     private(set) var wanted = 0.0, got = 0.0, length = 0.0
+    /// The level that a repair has to bring back. Music varies, so this is less than what was heard.
+    var goal: Double { wanted / max(length, 0.1) * (got == 0 ? 0.5 : 0.85) }
 
     /// The engine gets 0.2 s more at the start and 0.1 s more at the end than the reference. That covers the different
     /// delays of the two ways, so sound that starts, stops or pulses during a check is never taken for a loss.
