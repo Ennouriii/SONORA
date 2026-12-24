@@ -1,6 +1,6 @@
 """Draws the SawTone app icon (needs Pillow): python3 scripts/make-icon.py"""
 import json, math, pathlib
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 OUT = pathlib.Path(__file__).parent.parent / "SawTone/Resources/Assets.xcassets"
 S = 2048
 def lerp(a, b, t): return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
@@ -19,9 +19,16 @@ for x, l in zip(xs, levels):
     d.rounded_rectangle([x - 86, y - 46 + 14, x + 86, y + 46 + 14], 22, fill=(8, 9, 10, 120))
     d.rounded_rectangle([x - 86, y - 46, x + 86, y + 46], 22, fill=(86, 90, 99, 255)); d.rounded_rectangle([x - 82, y - 42, x + 82, y + 42], 19, fill=(66, 69, 77, 255))
     d.rounded_rectangle([x - 62, y - 8, x + 62, y + 8], 8, fill=(255, 184, 88, 255))
-mask = Image.new("L", (S, S)); m = ImageDraw.Draw(mask); a, b = S * 0.0977, S * 0.9023; m.rounded_rectangle([a, a, b, b], (b - a) * 0.225, fill=255)
-icon = Image.new("RGBA", (S, S)); shadow = Image.new("RGBA", (S, S)); shadow.paste((0, 0, 0, 90), (0, 20), mask); icon.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(24))); icon.paste(body, (0, 0), mask)
-rim = Image.new("RGBA", (S, S)); ImageDraw.Draw(rim).rounded_rectangle([a + 3, a + 3, b - 3, b - 3], (b - a) * 0.223, outline=(255, 255, 255, 38), width=5); icon.alpha_composite(rim)
+# Apple's shape: 824 of 1024 pixels wide, with corners that curve gradually. macOS 26 puts any other shape in a grey frame.
+def shape(a, b, k=4):
+    r = (b - a) * 0.225
+    corner = [((1.52866483, 0), (1.08849323, 0), (0.86840689, 0), (0.63149399, 0.07491100)), ((0.63149399, 0.07491100), (0.37282392, 0.16905899), (0.16905899, 0.37282392), (0.07491100, 0.63149399)), ((0.07491100, 0.63149399), (0, 0.86840689), (0, 1.08849323), (0, 1.52866483))]
+    one = [tuple(sum(w * p[i] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), c)) * r for i in (0, 1)) for c in corner for t in (n / 60 for n in range(61))]
+    points = [(a + x, a + y) for x, y in one] + [(a + x, b - y) for x, y in reversed(one)] + [(b - x, b - y) for x, y in one] + [(b - x, a + y) for x, y in reversed(one)]
+    big = Image.new("L", (S * k // 2, S * k // 2)); ImageDraw.Draw(big).polygon([(x * k / 2, y * k / 2) for x, y in points], fill=255); return big.resize((S, S), Image.LANCZOS)
+a, b = S * 100 / 1024, S * 924 / 1024; mask = shape(a, b)
+icon = Image.new("RGBA", (S, S)); shadow = Image.new("RGBA", (S, S)); shadow.paste((0, 0, 0, 90), (0, 20), mask); icon.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10))); icon.paste(body, (0, 0), mask)
+rim = Image.new("RGBA", (S, S), (255, 255, 255, 38)); rim.putalpha(ImageChops.subtract(shape(a + 3, b - 3), shape(a + 8, b - 8)).point(lambda v: v * 38 // 255)); icon.alpha_composite(rim)
 images = []
 for size in (16, 32, 128, 256, 512):
     for scale in (1, 2):
