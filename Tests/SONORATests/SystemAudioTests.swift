@@ -183,10 +183,11 @@ final class SystemAudioTests: XCTestCase {
     /// On macOS 26 a short route can lose an app for good after that app stuttered. The guard has to get it back, and it
     /// must not react to sound that merely starts and stops. See SoundGuard.swift.
     func testI_AppThatStuttersIsNotLost() throws {
+        func cpuTime() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
         executionTimeAllowance = 400; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
         let one = try tone(1000, 0.05, seconds: 60), two = try tone(3000, 0.05, seconds: 60), pulses = try file("pulses.wav", seconds: 60) { i in (i / 4800) % 7 < 2 ? 0.1 * Float(sin(2 * .pi * 500 * Double(i) / 48000)) : 0 }
         for (route, frames) in [(CaptureRoute.stream, 128), (.split, 128), (.mix, 128), (.mix, 512)] {
-            players.forEach { $0.terminate() }; players = []; try play(pulses); apply(); startActive(.init(bufferFrames: frames, route: route)); Thread.sleep(forTimeInterval: 8); let pulsing = engine.currentInfo().losses
+            players.forEach { $0.terminate() }; players = []; try play(pulses); apply(); startActive(.init(bufferFrames: frames, route: route)); let c0 = cpuTime(); Thread.sleep(forTimeInterval: 8); let cpu = (cpuTime() - c0) / 8 * 100, listens = engine.currentInfo().checks, pulsing = engine.currentInfo().losses
             let short = try tone(800, 0.05, seconds: 1.3); for _ in 0..<4 { try play(short); Thread.sleep(forTimeInterval: 1) }; let starting = engine.currentInfo().losses - pulsing
             players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier, tape = Tape(), ready = expectation(description: "insert")
             engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
@@ -198,7 +199,7 @@ final class SystemAudioTests: XCTestCase {
                 wait("\(route) \(frames): both apps are heard after \(ms) ms", 20) { heard() }; times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
             }
             let after = engine.currentInfo(), gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow()
-            print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400, 200 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms: \(pulsing) with pulsing sound, \(starting) while apps start and stop")
+            print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400, 200 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms: \(pulsing) with pulsing sound, \(starting) while apps start and stop; pulsing sound: \(listens) checks in 8 s, engine CPU \(String(format: "%.1f", cpu)) %")
             XCTAssertEqual(pulsing + starting, 0, "false alarms")
         }
     }

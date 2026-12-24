@@ -31,6 +31,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         var permissionSuspect = false
         var restarts = 0
         var losses = 0                          // how often an app went missing and had to be fetched back
+        var checks = 0                          // how often the guard listened for missing sound
         var ownTaps = 0
         var slowStart = false                   // set by the UI when starting takes unusually long
         var idle = false                        // paused because nothing is playing; the next sound resumes it
@@ -444,6 +445,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         guard procID != nil, info.state == .active, !info.idle, Date() > guardPausedUntil else { check = nil; watch.reset(); return }
         let time = ProcessInfo.processInfo.systemUptime, heard = sn_io_energy(io) / info.sampleRate
         if var now = check {
+            _ = watch.add(time: time, heard: heard, checking: true)
             let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy); check = now
             guard let verdict else { return }
             check = nil; watch.checked(time: time, wasMissing: verdict == .missing)
@@ -451,8 +453,9 @@ final class SystemAudioEngine: @unchecked Sendable {
             return
         }
         guard let reason = watch.add(time: time, heard: heard) else { return }
+        watch.checkStarts(time: time)
         guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, wasMissing: false); return }
-        check = (new, SoundCheck())
+        check = (new, SoundCheck()); info.checks += 1
     }
     /// First the gentle way, then new taps, then the safest route. If nothing helps, the guard itself is probably wrong.
     private func fetchBack() {

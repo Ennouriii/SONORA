@@ -143,9 +143,9 @@ final class ModelTests: XCTestCase {
             if check != nil, t - began > 0.05 + late { reference += power(t - late) / 1000 }
             guard step % 100 == 0 else { continue }
             if var c = check {
-                let v = c.add(time: t, heard: heard, reference: reference); check = v == nil ? c : nil
+                _ = watch.add(time: t, heard: heard, checking: true); let v = c.add(time: t, heard: heard, reference: reference); check = v == nil ? c : nil
                 if let v { watch.checked(time: t, wasMissing: v == .missing); if v == .missing { found.append(t) } }
-            } else if watch.add(time: t, heard: heard) != nil { check = SoundCheck(); reference = 0; began = t; checks += 1 }
+            } else if watch.add(time: t, heard: heard) != nil { watch.checkStarts(time: t); check = SoundCheck(); reference = 0; began = t; checks += 1 }
         }
         return (found, checks)
     }
@@ -157,6 +157,16 @@ final class ModelTests: XCTestCase {
         for (share, limit) in [(0.0, 1.6), (0.5, 2.6), (0.7, 3), (0.8, 5.5)] {
             let r = alarms(60, share: { $0 > 20 ? share : 1 }) { $0 > 20 && $0 < 20.2 ? 0 : 0.0025 }.found
             XCTAssertEqual(r.count, 1, "\(share) of the sound is left"); XCTAssertLessThan(try XCTUnwrap(r.first), 20 + limit, "\(share) of the sound is left")
+        }
+        func mixed(_ t: Double) -> Double {
+            if t < 8 { return Int(t * 10) % 7 < 2 ? 0.005 : 0 }
+            if t < 12.4 { return 0.00125 }
+            return t < 12.8 ? 0 : 0.0025
+        }
+        // Right after a check. An earlier version ignored drops at that time, and the app was gone for half a minute.
+        for k in 0..<20 {
+            let lost = 13.6 + Double(k) * 0.15, r = alarms(60, share: { $0 > lost ? 0.5 : 1 }) { mixed($0) }.found
+            XCTAssertEqual(r.count, 1, "lost at \(lost) s"); XCTAssertLessThan(try XCTUnwrap(r.first), lost + 9, "lost at \(lost) s")
         }
     }
     func testHeadphoneSearch() {

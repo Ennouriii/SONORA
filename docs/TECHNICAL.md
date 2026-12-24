@@ -70,7 +70,7 @@ A tap made afterwards does hear the app. So when the received sound drops sudden
 2. builds new taps if that did not help,
 3. changes to the standard route or a larger buffer if it still does not help, or if it happens more than five times in ten minutes.
 
-A complete loss is noticed after about a second. If a quiet app goes missing under a loud one, it is noticed when the loud one pauses. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
+There are at least five seconds between two checks, and a drop that happens in between or during a check is remembered. A complete loss is noticed after about a second or two, a lost app under steady sound usually after two seconds and at most after about eight. If a quiet app goes missing under a loud one, it is noticed when the loud one pauses. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
 
 ## Drawing
 

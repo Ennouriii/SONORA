@@ -15,23 +15,30 @@ struct SoundWatch {
     enum Reason { case silence, drop, routine }
     static let floor = 1e-7                         // -70 dBFS: quieter than that, nobody can tell
     private var history: [(time: Double, heard: Double)] = []
-    private var last: Double?
+    private var lastCheck: Double?
+    private var began = -Double.infinity            // when that check started
+    private var fell: Double?                       // the level before a drop that nothing has explained yet
     private var silentWait = 10.0, eager = false
 
     mutating func reset() { self = SoundWatch() }
-    /// Ten times a second.
-    mutating func add(time: Double, heard: Double) -> Reason? {
+    /// Ten times a second, also during a check: whatever goes missing then is missing in the new tap as well, so it
+    /// takes another check to find it. That is why a drop is remembered until the sound is back or was checked.
+    mutating func add(time: Double, heard: Double, checking: Bool = false) -> Reason? {
         history.append((time, heard)); if history.count > 14 { history.removeFirst() }
-        let since = time - (last ?? time); if last == nil { last = time }
+        let since = time - (lastCheck ?? time); if lastCheck == nil { lastCheck = time }
         guard history.count == 14 else { return nil }
         let a = history[0], b = history[10], c = history[13]
         let before = (b.heard - a.heard) / (b.time - a.time), now = (c.heard - b.heard) / (c.time - b.time)
-        if now < 1e-12 { return (before > Self.floor && since > 2) || since > silentWait ? .silence : nil }
+        if let level = fell, now >= 0.9 * level { fell = nil }
+        if fell == nil, a.time >= began, before > Self.floor, now < 0.8 * before { fell = before }
+        if checking { return nil }
+        if now < 1e-12 { return (fell != nil && since > 2) || since > silentWait ? .silence : nil }
         silentWait = 10
-        if before > Self.floor, now < 0.8 * before, since > (eager ? 2 : 10) { return .drop }
+        if fell != nil, since > (eager ? 2 : 5) { return .drop }
         return now > Self.floor && since > 30 ? .routine : nil
     }
-    mutating func checked(time: Double, wasMissing: Bool) { history = []; last = time; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
+    mutating func checkStarts(time: Double) { began = time; fell = nil }
+    mutating func checked(time: Double, wasMissing: Bool) { lastCheck = time; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
 }
 
 /// The verdict of one check. `reference` is what the new tap has received since the check began.
