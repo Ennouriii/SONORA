@@ -7,7 +7,7 @@ apps ──► process taps ──► private aggregate device ──► SawTone
                                                           │
    per app:  gain, mute, own preset / main preset / volume only
                                                           ▼
-   EQ ► effects ► Audio Units ► headphone correction ► convolution ► spatial ► master ► limiter
+   EQ ► effects ► headphone correction ► convolution ► spatial ► master ► limiter
                                                           │
                                                           ▼
                                               your output device
@@ -42,9 +42,15 @@ A watchdog rebuilds the path if callbacks stop for 1.5 seconds. Device changes, 
 
 Ten peaking filters in series, after the RBJ Audio EQ Cookbook, in 64-bit arithmetic. The curve on screen comes from the same coefficient function as the sound. Parameters are smoothed. Frequencies above the limit of the current sample rate are held just below it.
 
+## Presets, effects and headphones
+
+A preset brings its curve and the effects it needs, such as the compressor in *Podcast*. They come on top of the user's own effects instead of replacing them, and leave with the preset. The headphone correction belongs to the output device and is never part of a preset. The bold line in the graph is what is heard: the equalizer, the corrections and the gains together.
+
+The bundled profiles are the results AutoEQ recommends, one for each model: ten filters and a preamp. `scripts/make-headphones.py` rebuilds the list.
+
 ## Real-time rules
 
-The audio thread never allocates, locks, reads files or calls Swift. The interface publishes complete parameter sets through a lock-free slot. Impulse responses and plugins are prepared elsewhere and swapped in with a crossfade.
+The audio thread never allocates, locks, reads files or calls Swift. The interface publishes complete parameter sets through a lock-free slot. Impulse responses are prepared elsewhere and swapped in with a crossfade.
 
 ## Latency
 
@@ -58,7 +64,7 @@ macOS schedules one buffer and one safety margin in each direction. The limiter 
 
 Apps cannot change the margin, only choose the route. If a short route cannot be used, SawTone takes the standard one and says why in Settings. After repeated dropouts it doubles the buffer.
 
-**Measure Latency…** tries ten combinations. `afplay` plays soft noise, SawTone processes it, and further taps record the player and SawTone together. Shifting one recording onto the other gives the added delay and shows every damaged piece. This is done twice at once: the device's own stream is exact to the frame but can go deaf when something stutters, and the mix is reliable but its timing is not. One clean recording proves that the output was clean. The fastest clean setup has to stay clean for 12 seconds, and then keep or regain the sound after the player was held up on purpose. It is stored for that output device only. The full table is saved as `Latency Report.txt` in SawTone's data folder.
+**Measure Latency…** tries ten combinations. `afplay` plays soft noise, SawTone processes it, and further taps record the player and SawTone together. Shifting one recording onto the other gives the added delay and shows every damaged piece. This is done twice at once: the device's own stream is exact to the frame but can go deaf when something stutters, and the mix is reliable but its timing is not. One clean recording proves that the output was clean. The fastest clean setup has to stay clean for 12 seconds, and then keep or regain the sound after the player was held up on purpose. It is stored for that output device only. The short test in the main window tries fewer setups and no buffer below 128 frames. The full table is saved as `Latency Report.txt` in SawTone's data folder.
 
 ### Sound that goes missing
 
@@ -82,7 +88,6 @@ Meters and spectra are Core Animation layers updated outside SwiftUI, and only w
 |---|---|
 | `AudioCapture`, `AudioRouting`, `AudioEngine` | Taps, aggregate device, callback, state machine |
 | `Filters`, `Equalizer`, `Effects`, `SpatialAudio`, `DSP` | Signal processing, no macOS dependencies |
-| `AudioUnits` | Plugin hosting |
 | `Presets`, `HeadphoneProfiles`, `Automation`, `Persistence`, `Core` | Data model and storage |
 | `ViewModels`, `Views`, `MenuBar`, `App` | Interface |
 
