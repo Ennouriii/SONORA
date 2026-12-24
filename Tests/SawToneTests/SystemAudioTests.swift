@@ -226,6 +226,48 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertEqual(found.prefix(pulsing).filter { $0.got > 0 }.count, 0, "false alarms with pulsing sound"); XCTAssertEqual(starting, 0, "false alarms while apps start and stop")
         }
     }
+    // PROBE-BEGIN
+    /// Every real-time slot of the machine is taken for a moment, as on a badly overloaded Mac.
+    private func stall(_ ms: Double) {
+        var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb); let unit = 1e6 * Double(tb.denom) / Double(tb.numer)
+        for _ in 0..<(ProcessInfo.processInfo.processorCount * 2) {
+            let t = Thread {
+                var p = thread_time_constraint_policy_data_t(period: UInt32(ms * unit), computation: UInt32(min(ms, 50) * unit), constraint: UInt32(ms * unit), preemptible: 0)
+                _ = withUnsafeMutablePointer(to: &p) { $0.withMemoryRebound(to: integer_t.self, capacity: 4) { thread_policy_set(mach_thread_self(), thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY), $0, 4) } }
+                let end = mach_absolute_time() + UInt64(ms * unit); while mach_absolute_time() < end {}
+            }
+            t.qualityOfService = .userInteractive; t.start()
+        }
+    }
+    func testP_AfterAStall() throws {
+        executionTimeAllowance = 590
+        func spots(_ x: ArraySlice<Float>) -> [Int] { var f: [Int] = []; for i in (x.startIndex + 2)..<x.endIndex where abs(x[i] - 2 * x[i - 1] + x[i - 2]) > 0.004 { if let l = f.last, i - l < 8 { continue }; f.append(i) }; return f }
+        func sign(_ x: ArraySlice<Float>) -> Character { let peak = x.reduce(0) { max($0, abs($1)) }; if peak < 0.001 { return "_" }; let n = spots(x).count; return n == 0 ? (peak < 0.08 ? "-" : ".") : (n > 9 ? "X" : Character("\(n)")) }
+        func picture(_ x: [Float]) -> String { String(stride(from: 0, to: x.count - 6000, by: 12000).map { sign(x[$0..<min(x.count, $0 + 12000)]) }) }
+        let a = try play(tone(440, 0.1, seconds: 580)); apply(); let kernel = engine.kernel; st_kernel_set_analyzer_enabled(kernel, true)
+        for (route, frames) in [(CaptureRoute.mix, 512), (.stream, 128), (.split, 128)] {
+            startActive(.init(bufferFrames: frames, route: route))
+            for ms in route == .mix ? [0.0, 20, 60, 150, 300, 60, 150, 300, 300, 300] : [0.0, 20, 60, 150, 300] {
+                let both = try listen([a, own()]), alone = try listen([own()]), before = engine.stats(), known = engine.missingSound().count, info = engine.currentInfo()
+                var pre: [Character] = [], post: [Character] = []; let done = DispatchSemaphore(value: 0)
+                Thread.detachNewThread {
+                    for _ in 0..<28 { Thread.sleep(forTimeInterval: 0.25); for side in [false, true] { var l = [Float](repeating: 0, count: 8000), r = l; let ok = st_kernel_copy_analyzer(kernel, side, &l, &r, 8000); let c = ok ? sign(l[...]) : "?"; if side { post.append(c) } else { pre.append(c) } } }
+                    done.signal()
+                }
+                Thread.detachNewThread { Thread.sleep(forTimeInterval: 1); if ms > 0 { self.stall(ms) } }
+                var late: Listener?; let late2 = DispatchSemaphore(value: 0), mine = try own()
+                Thread.detachNewThread { Thread.sleep(forTimeInterval: 3.5); late = try? Listener([mine]); late2.signal() }
+                let r = Listener.record([both, alone], 7); done.wait(); late2.wait(); let l = late?.record(1.5) ?? [[]], after = engine.stats()
+                print("MEASURED stall \(route.rawValue) \(frames), \(Int(ms)) ms: gaps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), builds \(engine.currentInfo().builds - info.builds), lost: \(engine.missingSound().dropFirst(known).map(\.text))")
+                print("MEASURED   player    \(picture(r[0][0]))"); print("MEASURED   engine in \(String(pre))"); print("MEASURED   engine out\(String(post))"); print("MEASURED   listener1 \(picture(r[0][1]))"); print("MEASURED   listener2 \(picture(r[1][0]))"); print("MEASURED   new one   \(picture(l[0]))   (after 7 s)")
+                let own = r[0][1], s = spots(own[...]); if !s.isEmpty { print("MEASURED   spots \(s.count): \(s.prefix(14).map { "\($0)" }.joined(separator: " ")); steps at the end \(zip(s.suffix(13), s.suffix(12)).map { "\($1 - $0)" }.joined(separator: " "))") }
+                both.stop(); alone.stop(); late?.stop()
+            }
+            engine.stopNow()
+        }
+        st_kernel_set_analyzer_enabled(kernel, false)
+    }
+    // PROBE-END
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.
     func testH_DirectRouteOverTime() throws {
