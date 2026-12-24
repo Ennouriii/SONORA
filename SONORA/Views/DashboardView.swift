@@ -63,12 +63,13 @@ enum EngineText {
         case .recovering: "Reconnecting…"; case .failed: "Processing stopped"
         }
     }
-    static func detail(_ i: SystemAudioEngine.Info) -> String {
+    /// `device: false` where the device's name is already next to it.
+    static func detail(_ i: SystemAudioEngine.Info, device: Bool = true) -> String {
         switch i.shown {
         case .off: "macOS is playing audio directly."
         case .starting: i.slowStart ? "If macOS asks, allow SONORA to record system audio." : "Connecting to the output device."
         case .listening: "Processing begins with the next sound\(i.device.map { " on \($0.name)" } ?? "")."
-        case .active: "\(i.device?.name ?? "Output") · \(String(format: "%g", i.sampleRate / 1000)) kHz · \(i.bufferFrames) frames · \(String(format: "%.0f", i.latencyMs)) ms total latency"
+        case .active: "\(device ? (i.device?.name ?? "Output") + " · " : "")\(String(format: "%g", i.sampleRate / 1000)) kHz · \(i.bufferFrames) frames · \(String(format: "%.0f", i.latencyMs)) ms total latency"
         case .recovering(let why), .failed(let why): why
         }
     }
