@@ -14,9 +14,12 @@ for x, l in zip(xs, levels):
     d.rounded_rectangle([x - 17, top - 50, x + 17, bottom + 50], 17, fill=(13, 14, 16, 255))
     g.rounded_rectangle([x - 11, y, x + 11, bottom + 44], 11, fill=(242, 165, 65, 255))
 body.alpha_composite(glow.filter(ImageFilter.GaussianBlur(26))); body.alpha_composite(glow); d = ImageDraw.Draw(body)
+# Drawn on its own and then blended: straight into the picture it would leave see-through strips, and macOS 26 frames such icons.
+soft = Image.new("RGBA", (S, S))
+for x, l in zip(xs, levels): y = bottom - (bottom - top) * l; ImageDraw.Draw(soft).rounded_rectangle([x - 86, y - 46 + 14, x + 86, y + 46 + 14], 22, fill=(8, 9, 10, 120))
+body.alpha_composite(soft); d = ImageDraw.Draw(body)
 for x, l in zip(xs, levels):
     y = bottom - (bottom - top) * l
-    d.rounded_rectangle([x - 86, y - 46 + 14, x + 86, y + 46 + 14], 22, fill=(8, 9, 10, 120))
     d.rounded_rectangle([x - 86, y - 46, x + 86, y + 46], 22, fill=(86, 90, 99, 255)); d.rounded_rectangle([x - 82, y - 42, x + 82, y + 42], 19, fill=(66, 69, 77, 255))
     d.rounded_rectangle([x - 62, y - 8, x + 62, y + 8], 8, fill=(255, 184, 88, 255))
 # Apple's shape: 824 of 1024 pixels wide, with corners that curve gradually. macOS 26 puts any other shape in a grey frame.

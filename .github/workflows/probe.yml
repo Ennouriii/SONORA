@@ -1,0 +1,35 @@
+name: Icon probe
+on:
+  push:
+    paths: ['.github/workflows/probe.yml']
+permissions: { contents: write, checks: write }
+jobs:
+  icon:
+    name: Icon on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 10
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -x; mkdir -p out apps; cat > show.swift <<'S'
+          import AppKit
+          for path in CommandLine.arguments.dropFirst() {
+              let icon = NSWorkspace.shared.icon(forFile: path), r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+              r.size = .init(width: 128, height: 128); NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+              icon.draw(in: .init(x: 0, y: 0, width: 128, height: 128)); NSGraphicsContext.restoreGraphicsState()
+              try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "out/" + URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent + ".png"))
+          }
+          S
+          for F in scripts/probe/*.png; do
+            N=$(basename $F .png); A=apps/$N.app; mkdir -p $A/Contents/MacOS $A/Contents/Resources x/$N; cp -R SawTone/Resources/Assets.xcassets x/$N/
+            for s in 16 32 128 256 512; do for k in 1 2; do sips -z $((s*k)) $((s*k)) $F --out x/$N/Assets.xcassets/AppIcon.appiconset/icon_$s@${k}x.png >/dev/null; done; done
+            xcrun actool x/$N/Assets.xcassets --compile $A/Contents/Resources --platform macosx --minimum-deployment-target 14.4 --app-icon AppIcon --output-partial-info-plist x/$N/p.plist >/dev/null
+            cp /usr/bin/true $A/Contents/MacOS/$N
+            plutil -create xml1 $A/Contents/Info.plist; for kv in "CFBundleExecutable $N" "CFBundleIdentifier probe.$N" "CFBundlePackageType APPL" "CFBundleName $N" "CFBundleIconName AppIcon" "CFBundleIconFile AppIcon" "CFBundleVersion 1"; do plutil -insert ${kv% *} -string "${kv#* }" $A/Contents/Info.plist; done
+            codesign --force --sign - $A
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $PWD/$A
+          done
+          sleep 3; swift show.swift $PWD/apps/*.app; ls -la out
+          T=""; for f in out/*.png; do base64 -i $f | tr -d '\n' > b; jq -n --rawfile c b '{content:$c,encoding:"base64"}' > b.json; T="$T$(gh api repos/$GITHUB_REPOSITORY/git/blobs --input b.json --jq .sha) $(basename $f)"$'\n'; done
+          jq -n --arg t "$T" --arg sha "$GITHUB_SHA" '{name:"Icon result",head_sha:$sha,status:"completed",conclusion:"neutral",output:{title:"icons",summary:$t}}' | gh api repos/$GITHUB_REPOSITORY/check-runs --input - --jq .id
