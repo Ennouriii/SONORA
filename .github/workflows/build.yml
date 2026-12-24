@@ -133,7 +133,7 @@ jobs:
         if: always()
         run: scripts/ci-report.sh "$OUT"
 
-  probe:      # one experiment on macOS 26, without the full run: put [probe] in the commit message
+  probe:      # one experiment on macOS 26, without the full run: put [probe] in the commit message, and [audio] to skip the app itself
     name: Probe on macOS 26
     if: "contains(github.event.head_commit.message, '[probe]')"
     runs-on: macos-26
