@@ -249,10 +249,14 @@ final class SystemAudioTests: XCTestCase {
             stall(ms); let known = engine.missingSound().count; var picture = "", longest = 0, now = 0
             for _ in 0..<32 {
                 Thread.sleep(forTimeInterval: 0.2); var l = [Float](repeating: 0, count: 9600), r = l; guard st_kernel_copy_analyzer(kernel, false, &l, &r, 9600) else { picture += "?"; continue }
-                let bad = (2..<9600).reduce(0) { $0 + (abs(l[$1] - 2 * l[$1 - 1] + l[$1 - 2]) > 0.004 ? 1 : 0) }, silent = !l.contains { abs($0) > 0.05 }
-                now = bad > 9 || silent ? now + 1 : 0; longest = max(longest, now); picture += silent ? "_" : bad > 9 ? "X" : bad > 0 ? "x" : "."
+                var bad = 0, peak: Float = 0
+                for i in 2..<9600 { let bend: Float = l[i] - 2 * l[i - 1] + l[i - 2]; if abs(bend) > 0.004 { bad += 1 }; peak = max(peak, abs(l[i])) }
+                let silent = peak < 0.05
+                let broken = silent || bad > 9; now = broken ? now + 1 : 0; longest = max(longest, now)
+                if silent { picture += "_" } else if bad > 9 { picture += "X" } else { picture += bad > 0 ? "x" : "." }
             }
-            print("MEASURED \(Int(ms)) ms stall of the Mac: \(picture) (0.2 s each; X damaged, _ silent), \(String(format: "%.1f", Double(longest) * 0.2)) s until the sound was whole; \(engine.missingSound().dropFirst(known).map(\.text))")
+            let took = String(format: "%.1f", Double(longest) * 0.2), found = engine.missingSound().dropFirst(known).map(\.text)
+            print("MEASURED \(Int(ms)) ms stall of the Mac: \(picture) (0.2 s each; X damaged, _ silent), \(took) s until the sound was whole; \(found)")
             XCTAssertLessThan(longest, 15, "still damaged or silent after 3 s")
         }
         st_kernel_set_analyzer_enabled(kernel, false)
@@ -279,7 +283,7 @@ final class SystemAudioTests: XCTestCase {
                 let r = Listener.record([both, alone], 7); done.wait(); late2.wait(); let l = late?.record(1.5) ?? [[]], after = engine.stats()
                 print("MEASURED stall \(route.rawValue) \(frames), \(Int(ms)) ms: gaps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), builds \(engine.currentInfo().builds - info.builds), lost: \(engine.missingSound().dropFirst(known).map(\.text))")
                 print("MEASURED   player    \(picture(r[0][0]))"); print("MEASURED   engine in \(String(pre))"); print("MEASURED   engine out\(String(post))"); print("MEASURED   listener1 \(picture(r[0][1]))"); print("MEASURED   listener2 \(picture(r[1][0]))"); print("MEASURED   new one   \(picture(l[0]))   (after 7 s)")
-                if let x = shape { var runs: [String] = [], n = 0; for i in 1..<x.count { if x[i] == 0 { n += 1 } else { if n >= 4 { runs.append("\(n)@\(i - n) (\(String(format: "%.3f", x[i - n - 1 < 0 ? 0 : i - n - 1]))|\(String(format: "%.3f", x[i])))") }; n = 0 } }; print("MEASURED   zeros in the engine's input, 8000 frames: \(runs.prefix(12).joined(separator: ", "))") }
+                if let x = shape { var runs: [String] = [], n = 0; for i in 1..<x.count { if x[i] == 0 { n += 1; continue }; if n >= 4 { let from = max(0, i - n - 1), left = String(format: "%.3f", x[from]), right = String(format: "%.3f", x[i]); runs.append("\(n)@\(i - n) (\(left)|\(right))") }; n = 0 }; print("MEASURED   zeros in the engine's input, 8000 frames: \(runs.prefix(12).joined(separator: ", "))") }
                 let own = r[0][1], s = spots(own[...]); if !s.isEmpty { print("MEASURED   spots \(s.count): \(s.prefix(14).map { "\($0)" }.joined(separator: " ")); steps at the end \(zip(s.suffix(13), s.suffix(12)).map { "\($1 - $0)" }.joined(separator: " "))") }
                 both.stop(); alone.stop(); late?.stop()
             }

@@ -12,7 +12,7 @@
 
 **Sound lags behind video.** Click *Test* in the bar at the top of the main window. If the bar is gone, Studio → Settings → Audio → *Measure Latency…* finds the fastest setup for your output. You can also choose a smaller buffer there, or exclude the video app. Bluetooth adds its own delay.
 
-**Crackling.** After using a measured setup, press *Use Standard* in Studio → Settings → Audio. Otherwise choose a larger buffer there, or switch on *Low CPU*. *Audio thread load* in Studio → Devices should stay far below 100 %.
+**Crackling.** A crackle of about a second while the Mac is very busy ends by itself. If it comes back often: after using a measured setup, press *Use Standard* in Studio → Settings → Audio. Otherwise choose a larger buffer there, or switch on *Low CPU*. *Audio thread load* in Studio → Devices should stay far below 100 %.
 
 **An app goes quiet for a few seconds, then returns with a click.** macOS 26 sometimes stops passing an app to SawTone after that app stuttered. SawTone notices and reconnects it. Every time is listed at the end of `Latency Report.txt`. If it happens often, press *Use Standard* in Studio → Settings → Audio.
 

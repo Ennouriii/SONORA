@@ -66,7 +66,7 @@ Apps cannot change the margin, only choose the route. If a short route cannot be
 
 **Measure Latency…** tries ten combinations. `afplay` plays soft noise, SawTone processes it, and further taps record the player and SawTone together. Shifting one recording onto the other gives the added delay and shows every damaged piece. This is done twice at once: the device's own stream is exact to the frame but can go deaf when something stutters, and the mix is reliable but its timing is not. One clean recording proves that the output was clean. The fastest clean setup has to stay clean for 12 seconds, and then keep or regain the sound after the player was held up on purpose. It is stored for that output device only. The short test in the main window tries fewer setups and no buffer below 128 frames. The full table is saved as `Latency Report.txt` in SawTone's data folder.
 
-### Sound that goes missing
+### Sound that goes missing or arrives in pieces
 
 On macOS 26 an app that stutters for a moment can lose its connection to every tap that exists at that time. On the test machine, 60 to 400 ms were enough, on every route. [Others report](https://developer.apple.com/forums/thread/825780) taps that fall silent after some minutes of normal use. Callbacks and timestamps look normal, and because the original is muted, nobody hears that app any more. macOS 15 did not do this.
 
@@ -76,7 +76,9 @@ A tap made afterwards does hear the app. So when the received sound drops sudden
 2. checks again if the sound is not back within a second, and then builds new taps,
 3. changes to the standard route or a larger buffer if it still does not help, or if it happens more than five times in ten minutes.
 
-There are at least five seconds between two checks, and a drop that happens in between or during a check is remembered. A tap can also be deaf from the start, so silence right after a start is looked into after 1.5 seconds if an app is playing. A complete loss is noticed after about a second or two, a lost app under steady sound usually after two seconds and at most after about eight. If a quiet app goes missing under a loud one, it is noticed when the loud one pauses. Every time is listed in the latency report. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
+**Pieces.** After a moment in which the whole Mac was overloaded, a tap on macOS 26 can also deliver every buffer with a part of it missing, and go on like that. This crackles, and it may cost too little energy for the comparison to show. The audio callback therefore counts holes: at least 8 samples of exact silence with sound cut off on both sides. Four of them within 0.4 seconds start a check. If the new tap receives the same sound without holes, SawTone reconnects as above. Sound that has such holes of its own is left alone, and after a few checks it is hardly looked at again.
+
+Except for this, there are at least five seconds between two checks, and a drop that happens in between or during a check is remembered. A tap can also be deaf from the start, so silence right after a start is looked into after 1.5 seconds if an app is playing. A complete loss is noticed after about a second or two, a lost app under steady sound usually after two seconds and at most after about eight. If a quiet app goes missing under a loud one, it is noticed when the loud one pauses. Every time is listed in the latency report. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
 
 ## Drawing
 
