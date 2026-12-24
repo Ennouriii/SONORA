@@ -89,12 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func makeWindow(_ title: String, _ size: CGSize, minimum: CGSize, autosave: String) -> NSWindow {
+        let area = NSRect(origin: .zero, size: size), style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         #if DEBUG
-        let kind = DebugSnapshots.folder == nil ? NSWindow.self : UnboundWindow.self
+        let w = DebugSnapshots.folder == nil ? NSWindow(contentRect: area, styleMask: style, backing: .buffered, defer: false) : UnboundWindow(contentRect: area, styleMask: style, backing: .buffered, defer: false)
         #else
-        let kind = NSWindow.self
+        let w = NSWindow(contentRect: area, styleMask: style, backing: .buffered, defer: false)
         #endif
-        let w = kind.init(contentRect: .init(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = title; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false
         w.delegate = self; w.contentMinSize = minimum; w.center(); w.setFrameAutosaveName(autosave)
         // A frame remembered from an earlier version can be smaller than the content is now.
