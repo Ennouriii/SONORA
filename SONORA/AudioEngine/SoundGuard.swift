@@ -47,10 +47,10 @@ final class LevelReference {
     private let tap: ProcessTap, device: AggregateDevice, meter: OpaquePointer, rate: Double
     private var proc: AudioDeviceIOProcID?
 
-    init(_ target: ProcessTap.Target) throws {
+    init(_ target: ProcessTap.Target, output: OutputDevice? = nil, frames: Int = 2048) throws {
         tap = try ProcessTap(target, mute: .unmuted, name: "SONORA guard")
-        device = try AggregateDevice(output: nil, taps: [tap], driftCompensation: false)
-        device.setBufferFrames(2048)                // it is in no hurry, and fewer callbacks cost less
+        device = try AggregateDevice(output: output, taps: [tap], driftCompensation: output != nil)
+        device.setBufferFrames(frames)                // it is in no hurry, and fewer callbacks cost less
         rate = max(device.sampleRate, 8000)
         meter = sn_meter_create(Int32(device.hardwareInputStreams))
         let status = AudioDeviceCreateIOProcID(device.id, sn_meter_proc, UnsafeMutableRawPointer(meter), &proc)

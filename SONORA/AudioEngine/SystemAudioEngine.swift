@@ -437,7 +437,9 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     // MARK: Sound that goes missing (see SoundGuard.swift)
 
+    nonisolated(unsafe) static var noGuard = false     // EXPERIMENT
     private func startGuard() {
+        if Self.noGuard { reference = nil; return }
         detector.reset(); guardRenewed = Date()
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))

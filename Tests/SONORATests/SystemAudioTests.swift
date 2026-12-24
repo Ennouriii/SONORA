@@ -202,6 +202,24 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertEqual(pulsing + starting, 0, "false alarms")
         }
     }
+    /// EXPERIMENT: do other taps go deaf in the same moment as the engine's?
+    func testX_Experiment() throws {
+        executionTimeAllowance = 600; continueAfterFailure = true; SystemAudioEngine.noGuard = true; defer { SystemAudioEngine.noGuard = false }
+        let one = try tone(1000, 0.05, seconds: 100), two = try tone(3000, 0.05, seconds: 100), me = try own(), device = try XCTUnwrap(OutputDevice.systemDefault())
+        func references() throws -> [LevelReference] { let r = [try LevelReference(.everythingExcept([me])), try LevelReference(.everythingExcept([me]), frames: 512), try LevelReference(.everythingExcept([me]), output: device, frames: 512), try LevelReference(.everythingExcept([me]), output: device, frames: 2048)]; r.forEach { XCTAssertEqual($0.start(), noErr) }; return r }
+        for (route, frames) in [(CaptureRoute.stream, 128), (.mix, 128), (.mix, 512)] {
+            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier; apply(); startActive(.init(bufferFrames: frames, route: route)); var refs = try references(), rows: [String] = []; Thread.sleep(forTimeInterval: 1)
+            /// Share of the full power that arrives, in percent: engine, then each reference.
+            func shares() -> [Int] { let e0 = engine.receivedEnergy(), r0 = refs.map(\.energy), t = Date(); Thread.sleep(forTimeInterval: 0.6); let s = Date().timeIntervalSince(t) * 0.0025; return ([(engine.receivedEnergy() - e0) / 48000] + zip(refs, r0).map { $0.energy - $1 }).map { Int(($0 / s * 100).rounded()) } }
+            rows.append("before \(shares())")
+            for ms in [60, 200, 60, 200, 60, 200, 400, 60, 200, 400] {
+                kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 0.8); let s = shares(); var row = "\(ms): \(s.map(String.init).joined(separator: " "))"
+                if s.contains(where: { $0 < 90 }) { let fresh = try LevelReference(.everythingExcept([me])); XCTAssertEqual(fresh.start(), noErr); Thread.sleep(forTimeInterval: 0.3); refs.append(fresh); row += " fresh \(shares().last ?? 0)"; refs = []; engine.stopNow(); startActive(.init(bufferFrames: frames, route: route)); refs = try references(); Thread.sleep(forTimeInterval: 0.6) }
+                rows.append(row)
+            }
+            engine.stopNow(); refs = []; print("MEASURED share heard on \(route.rawValue) \(frames) [engine, capture-only 2048, capture-only 512, with output 512, with output 2048]: \(rows.joined(separator: " | "))")
+        }
+    }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.
     func testH_DirectRouteOverTime() throws {
