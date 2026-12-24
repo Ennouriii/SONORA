@@ -45,5 +45,8 @@ final class ProcessTap {
         return true
     }
 
+    /// Hands macOS the same description again.
+    @discardableResult func refresh() -> Bool { AudioObject(id: id).setObject(kAudioTapPropertyDescription, description) == noErr }
+
     var format: AudioStreamBasicDescription? { AudioObject(id: id).get(kAudioTapPropertyFormat, default: AudioStreamBasicDescription()) }
 }

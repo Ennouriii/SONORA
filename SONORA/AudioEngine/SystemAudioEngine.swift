@@ -427,8 +427,9 @@ final class SystemAudioEngine: @unchecked Sendable {
         queue.sync { [self] in
             let taps = [globalTap].compactMap { $0 } + appTaps
             switch how {
-            case 0: taps.forEach { _ = $0.update(mute: .unmuted); _ = $0.update(mute: .mutedWhenTapped) }
-            case 1: stopIO(); _ = startIO()
+            case 0: taps.forEach { $0.refresh() }
+            case 1: taps.forEach { _ = $0.update(mute: .unmuted); _ = $0.update(mute: .mutedWhenTapped) }
+            case 2: stopIO(); _ = startIO()
             default: bringUp()
             }
         }

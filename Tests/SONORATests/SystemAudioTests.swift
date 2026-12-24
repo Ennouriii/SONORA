@@ -180,33 +180,50 @@ final class SystemAudioTests: XCTestCase {
             ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
         }
     }
-    /// Two apps play, one stutters. Does the engine still receive both, and if not, what brings the sound back? Not part of the normal run.
+    /// Two apps play, one stutters. Does the engine still receive both, and if not, what brings the sound back,
+    /// and does that repair disturb sound that is fine? Not part of the normal run.
     func testI_Probe() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SONORA_PROBE"] == "1")
         continueAfterFailure = true; executionTimeAllowance = 600
-        final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
-        let one = try tone(1000, 0.05, seconds: 100), two = try tone(3000, 0.05, seconds: 100)
-        struct Setup { var route: CaptureRoute, frames: Int, own = false, extra = 0 }
-        for s in [Setup(route: .mix, frames: 512), .init(route: .mix, frames: 512, own: true), .init(route: .mix, frames: 128), .init(route: .stream, frames: 256), .init(route: .stream, frames: 128), .init(route: .stream, frames: 128, own: true), .init(route: .stream, frames: 128, extra: 512), .init(route: .split, frames: 128)] {
-            players.forEach { $0.terminate() }; players = []; let a = try play(one); _ = try play(two); let pid = players[0].processIdentifier
-            AggregateDevice.extraTapFrames = s.extra; apply(); startActive(.init(bufferFrames: s.frames, route: s.route), plan: s.own ? TapPlan(apps: [.init(key: "test", source: 1, processes: [a])]) : TapPlan())
-            let tape = Tape(), box = Unmanaged.passRetained(tape), ready = expectation(description: "insert"); let info = engine.currentInfo()
-            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
+        final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0, clicks = 0, last = -10000, a: Float = 0, b: Float = 0 }
+        let one = try tone(1000, 0.05, seconds: 100), two = try tone(3000, 0.05, seconds: 100), turn = Float(2 * cos(2 * Double.pi * 1000 / 48000))
+        /// Everything the engine receives, and how often a pure 1 kHz tone breaks off.
+        func watch(_ tape: Tape) {
+            let box = Unmanaged.passUnretained(tape), ready = expectation(description: "insert")
+            engine.setInsert({ c, l, _, n in
+                let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(), turn = Float(1.9828897227)
+                for i in 0..<Int(n) { let x = l![i]; if abs(x - turn * t.a + t.b) > 0.002, t.n + i - t.last > 480 { t.clicks += 1; t.last = t.n + i }; t.b = t.a; t.a = x; t.data[(t.n + i) % Tape.size] = x }
+                t.n += Int(n)
+            }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
+        }
+        func unwatch() { let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3) }
+        XCTAssertEqual(turn, 1.9828897, accuracy: 1e-5)
+        for (route, frames, own) in [(CaptureRoute.mix, 512, false), (.mix, 512, true), (.mix, 128, true), (.stream, 256, false), (.stream, 256, true), (.stream, 128, false), (.split, 128, false)] {
+            players.forEach { $0.terminate() }; players = []; let a = try play(one), pid = players[0].processIdentifier
+            let plan = own ? TapPlan(apps: [.init(key: "test", source: 1, processes: [a])]) : TapPlan(), name = "\(route.rawValue) \(frames)\(own ? " own tap" : "")", tape = Tape()
+            apply(); startActive(.init(bufferFrames: frames, route: route), plan: plan); watch(tape); Thread.sleep(forTimeInterval: 1)
+            var clicks: [String] = []
+            for (what, how) in [("nothing", nil), ("same description", 0), ("mute toggle", 1)] as [(String, Int?)] {
+                Thread.sleep(forTimeInterval: 0.5); let before = tape.clicks, gaps = engine.stats().discontinuities
+                for _ in 0..<8 { if let how { engine.revive(how) }; Thread.sleep(forTimeInterval: 0.3) }
+                clicks.append("\(what) \(tape.clicks - before) (gaps \(engine.stats().discontinuities - gaps))")
+            }
+            print("MEASURED probe \(name): clicks from 8 times: \(clicks.joined(separator: ", "))")
+            _ = try play(two)
             /// Levels over the last 0.5 s.
-            func heard() -> (Bool, Bool, String) { let n = tape.n, x = (0..<Tape.size).map { tape.data[(n + $0) % Tape.size] }, l = [1000.0, 3000].map { level(x, $0, rate: 48000, reference: 0.05, from: 0) }; return (l[0] > -3, l[1] > -3, l.map { String(format: "%.0f", $0) }.joined(separator: "/")) }
-            Thread.sleep(forTimeInterval: 0.8); var notes = ["before \(heard().2)"]
-            for ms in [20, 50, 50, 200, 50] {
-                kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 0.9); var h = heard(); var note = "\(ms) ms: \(h.2)"
-                if !(h.0 && h.1) {
-                    Thread.sleep(forTimeInterval: 2.5); h = heard(); note += ", after 3 s \(h.2)"
-                    for (how, name) in ["mute toggle", "I/O restart", "rebuild"].enumerated() where !(h.0 && h.1) { engine.revive(how); Thread.sleep(forTimeInterval: 0.9); h = heard(); note += ", \(name) \(h.2)" }
+            func heard() -> (Bool, String) { let n = tape.n, x = (0..<Tape.size).map { tape.data[(n + $0) % Tape.size] }, l = [1000.0, 3000].map { level(x, $0, rate: 48000, reference: 0.05, from: 0) }; return (l.allSatisfy { $0 > -3 }, l.map { String(format: "%.0f", $0) }.joined(separator: "/")) }
+            Thread.sleep(forTimeInterval: 0.8); var notes = ["before \(heard().1)"]
+            for ms in [50, 200, 400, 400, 200, 400] {
+                kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 1); var h = heard(); var note = "\(ms) ms: \(h.1)"
+                if !h.0 {
+                    Thread.sleep(forTimeInterval: 1.5); h = heard(); note += ", later \(h.1)"
+                    for (how, name) in ["same description", "mute toggle", "I/O restart", "rebuild"].enumerated() where !h.0 { engine.revive(how); Thread.sleep(forTimeInterval: 1); h = heard(); note += ", \(name) \(h.1)" }
                 }
                 notes.append(note)
             }
-            print("MEASURED probe \(s.route.rawValue) \(s.frames)\(s.own ? " own tap" : "")\(s.extra > 0 ? " extra \(s.extra)" : "") (used \(info.route.rawValue) \(info.bufferFrames), span \(engine.stats().spanFrames)): \(notes.joined(separator: " | "))")
-            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow(); box.release()
+            print("MEASURED probe \(name) (used \(engine.currentInfo().route.rawValue) \(engine.currentInfo().bufferFrames)): \(notes.joined(separator: " | "))")
+            unwatch(); engine.stopNow()
         }
-        AggregateDevice.extraTapFrames = 0
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.
