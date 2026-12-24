@@ -10,7 +10,7 @@ struct EqualizerView: View {
                 Text("Equalizer").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
                 Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(LitSwitch()).controlSize(.small).help("Turn the whole equalizer on or off")
                 Spacer()
-                PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 170)
+                PresetPicker(title: "Preset", selection: model.activePresetID) { if let id = $0 { model.applyPreset(id) } }.frame(width: 170, alignment: .trailing)
                 Menu("Reset") { Button("Reset All Bands") { model.resetEqualizer() }; Button("Restore Default Frequencies") { model.restoreDefaultFrequencies() } }.menuStyle(.button).buttonStyle(QuietButton()).fixedSize()
                 Button("Save as Preset…") { SavePresetPrompt.run(model) }.buttonStyle(QuietButton())
             }.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 10)

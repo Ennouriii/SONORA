@@ -6,10 +6,10 @@ struct CompactView: View {
     let openStudio: (AppSection) -> Void
     static let size = CGSize(width: 520, height: 756), minimum = CGSize(width: 520, height: 610)
     /// On a small screen there is no room for the graph. The controls, Emergency Bypass above all, come first.
-    private static let graphNeeds: CGFloat = 676
+    private static let graphNeeds: CGFloat = 645, latencyBar: CGFloat = 39
 
     var body: some View {
-        GeometryReader { g in content(showsGraph: g.size.height >= Self.graphNeeds) }.ignoresSafeArea(edges: .top)
+        GeometryReader { g in content(showsGraph: g.size.height >= Self.graphNeeds + (model.showsLatencyBar ? Self.latencyBar + 10 : 0)) }.ignoresSafeArea(edges: .top)
             .background(Theme.background).foregroundStyle(Theme.text).tint(Theme.accent)
             .alert(model.message?.title ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } }), presenting: model.message) { _ in Button("OK") {} } message: { Text($0.body) }
     }

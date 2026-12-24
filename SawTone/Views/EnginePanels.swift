@@ -40,6 +40,9 @@ enum EngineText {
         case .recovering: "Reconnecting…"; case .failed: "Processing stopped"
         }
     }
+    static func short(_ s: SystemAudioEngine.State, bypass: Bool) -> String {
+        switch s { case .off: "Off"; case .active: bypass ? "Original sound" : "Processing"; default: title(s, bypass: bypass) }
+    }
     /// `device: false` where the device's name is already next to it.
     static func detail(_ i: SystemAudioEngine.Info, device: Bool = true) -> String {
         switch i.shown {

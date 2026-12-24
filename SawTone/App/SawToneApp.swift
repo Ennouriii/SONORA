@@ -25,6 +25,10 @@ private struct SawToneCommands: Commands {
             Button("Save as Preset…") { SavePresetPrompt.run(model) }.keyboardShortcut("s")
             Button("Import Presets…") { model.importPresets() }.keyboardShortcut("o")
         }
+        CommandGroup(replacing: .help) {
+            Button("SawTone Help") { NSWorkspace.shared.open(Website.help) }
+            Button("Report a Problem…") { NSWorkspace.shared.open(Website.report) }
+        }
         CommandGroup(replacing: .appSettings) { Button("Settings…") { delegate.showStudio(.settings) }.keyboardShortcut(",") }
         CommandMenu("Sound") {
             Button(model.isOn ? "Turn SawTone Off" : "Turn SawTone On") { model.isOn.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
@@ -85,7 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func makeWindow(_ title: String, _ size: CGSize, minimum: CGSize, autosave: String) -> NSWindow {
-        let w = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        #if DEBUG
+        let kind = DebugSnapshots.folder == nil ? NSWindow.self : UnboundWindow.self
+        #else
+        let kind = NSWindow.self
+        #endif
+        let w = kind.init(contentRect: .init(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = title; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false
         w.delegate = self; w.contentMinSize = minimum; w.center(); w.setFrameAutosaveName(autosave)
         // A frame remembered from an earlier version can be smaller than the content is now.

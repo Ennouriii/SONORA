@@ -30,15 +30,15 @@ struct SettingsView: View {
             SwitchRow(title: "Menu bar only", detail: "Hides SawTone from the Dock.", isOn: $model.settings.menuBarOnly)
             SwitchRow(title: "Notifications", detail: "When a device profile or automation rule changes the sound, or processing stops.", isOn: $model.settings.notifications)
             SettingRow(title: "Appearance") { Picker("Appearance", selection: $model.settings.appearance) { Text("Dark").tag(AppSettings.Appearance.dark); Text("Light").tag(AppSettings.Appearance.light); Text("System").tag(AppSettings.Appearance.system) }.pickerStyle(.segmented).labelsHidden().frame(width: 200) }
-            SettingRow(title: "Preset at launch") { PresetPicker(title: "Preset at launch", selection: model.settings.defaultPresetID, none: "Last used sound") { model.settings.defaultPresetID = $0 }.frame(width: 200) }
+            SettingRow(title: "Preset at launch") { PresetPicker(title: "Preset at launch", selection: model.settings.defaultPresetID, none: "Last used sound") { model.settings.defaultPresetID = $0 }.frame(width: 200, alignment: .trailing) }
         }
     }
     private var audio: some View {
         @Bindable var model = model
         return Panel("Audio") {
-            SettingRow(title: "Buffer size", detail: "Smaller buffers reduce latency and need more CPU. Increase it if you hear crackling.") { Picker("Buffer size", selection: $model.settings.bufferFrames) { ForEach(AppSettings.bufferSizes, id: \.self) { Text(bufferLabel($0)).tag($0) } }.labelsHidden().frame(width: 200) }
+            SettingRow(title: "Buffer size", detail: "Smaller buffers reduce latency and need more CPU. Increase it if you hear crackling.") { Picker("Buffer size", selection: $model.settings.bufferFrames) { ForEach(AppSettings.bufferSizes, id: \.self) { Text(bufferLabel($0)).tag($0) } }.labelsHidden().frame(width: 200, alignment: .trailing) }
             latency
-            SettingRow(title: "Processing quality", detail: "High updates filters more often while you move controls and makes the limiter catch peaks between samples.") { Picker("Processing quality", selection: $model.settings.quality) { Text("Efficient").tag(AppSettings.Quality.efficient); Text("Standard").tag(AppSettings.Quality.standard); Text("High").tag(AppSettings.Quality.high) }.labelsHidden().frame(width: 200) }
+            SettingRow(title: "Processing quality", detail: "High updates filters more often while you move controls and makes the limiter catch peaks between samples.") { Picker("Processing quality", selection: $model.settings.quality) { Text("Efficient").tag(AppSettings.Quality.efficient); Text("Standard").tag(AppSettings.Quality.standard); Text("High").tag(AppSettings.Quality.high) }.labelsHidden().frame(width: 200, alignment: .trailing) }
             SwitchRow(title: "Low CPU mode", detail: "Uses a larger buffer, slower meters and a smaller spectrum, and turns ambience off.", isOn: $model.settings.lowCPU)
         }
     }

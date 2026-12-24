@@ -376,6 +376,7 @@ final class AppModel {
               settings.latencySetups[d.uid] == nil, !settings.latencyAsked.contains(d.uid) else { return nil }
         return d
     }
+    var showsLatencyBar: Bool { latencyOffer != nil || latency.outcome != nil || (latency.quick && isMeasuring) }
     func declineLatencyOffer() { if let d = latencyOffer { settings.latencyAsked.append(d.uid) } }
     func closeLatencyOutcome() { latency.outcome = nil }
     private func useQuickResult(_ r: LatencyTest.Report) -> String {

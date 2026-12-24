@@ -3,15 +3,20 @@
 #if DEBUG
 import SwiftUI
 
+/// Keeps its full size on the small screen of a virtual Mac.
+final class UnboundWindow: NSWindow { override func constrainFrameRect(_ r: NSRect, to _: NSScreen?) -> NSRect { r } }
+
 @MainActor enum DebugSnapshots {
+    static let folder = ProcessInfo.processInfo.environment["SAWTONE_SNAPSHOTS"]
     static func runIfRequested(_ delegate: AppDelegate) -> Bool {
-        guard let folder = ProcessInfo.processInfo.environment["SAWTONE_SNAPSHOTS"] else { return false }
+        guard let folder else { return false }
         Task {
             let model = delegate.model
             if let rock = model.presets.first(where: { $0.factoryKey == "rock" }) { model.applyPreset(rock.id) }
             if let h = HeadphoneDatabase.bundled.models.first(where: { $0.name == "Sony MDR-7506" }) { model.sound.headphone = .init(enabled: true, profileID: h.id) }
             let main = delegate.showMainWindow()
-            await wait(4); save(main, folder, "main")
+            await wait(4); model.declineLatencyOffer(); await wait(3); save(main, folder, "main")
+            model.settings.latencyAsked = []; await wait(1); save(main, folder, "main-latency-offer")
             for p in SoundPage.allCases { model.soundPage = p; let w = delegate.showStudio(.sound); await wait(1.5); save(w, folder, "studio-sound-\(p.rawValue)") }
             for s in AppSection.allCases where s != .sound { let w = delegate.showStudio(s); await wait(1.5); save(w, folder, "studio-\(s.rawValue)") }
             model.settings.appearance = .light; main.makeKeyAndOrderFront(nil); await wait(1.5); save(main, folder, "main-light")

@@ -21,6 +21,8 @@ enum Website {
     /// GitHub forwards this address, also after the project was renamed.
     static let project = URL(string: "https://github.com/Ennouriii/SONORA")!
     static let latest = project.appendingPathComponent("releases/latest")
+    static let help = project.appendingPathComponent("blob/main/docs/TROUBLESHOOTING.md")
+    static let report = project.appendingPathComponent("issues/new/choose")
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 }
 

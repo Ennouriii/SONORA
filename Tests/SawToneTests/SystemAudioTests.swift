@@ -126,14 +126,16 @@ final class SystemAudioTests: XCTestCase {
         func cpuTime() -> Double { var r = rusage(); getrusage(RUSAGE_SELF, &r); return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6 }
         /// Places where a 440 Hz sine of 0.1 is not smooth, merged within 0.2 s.
         func breaks(_ x: [Float]) -> [Int] { var found: [Int] = []; for i in 2..<x.count where abs(x[i] - 2 * x[i - 1] + x[i - 2]) > 0.004 { if let last = found.last, i - last < 9600 { continue }; found.append(i) }; return found }
-        let a = try play(tone(440, 0.1, seconds: 110)); apply(); startActive()
-        // A virtual Mac can miss a deadline. Then the measurement is repeated once; a fault of SawTone would show up again.
-        for attempt in 1...2 {
+        let a = try play(tone(440, 0.1, seconds: 170)); apply(); startActive(); executionTimeAllowance = 300
+        // A virtual Mac can miss a deadline. Then the measurement is repeated; a fault of SawTone would show up again. If the
+        // test player itself keeps stuttering, the machine is too busy to prove anything about SawTone.
+        for attempt in 1...3 {
             let before = engine.stats(), c0 = cpuTime(), t0 = Date(); Thread.sleep(forTimeInterval: 10); let cpu = (cpuTime() - c0) / Date().timeIntervalSince(t0) * 100
             let ears = try listen([a, own()]), r = ears.record(30), after = engine.stats(), source = breaks(r[0]), output = breaks(r[1])
             let added = output.filter { o in !source.contains { abs($0 - o) < 9600 } }
             print("MEASURED stability: 40 s run, \(r[1].count) frames compared; interruptions in the player itself \(source.count), in SawTone's output \(output.count), of those only in SawTone \(added.count); timestamp jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns); audio thread load \(String(format: "%.2f", after.load * 100)) %, engine CPU \(String(format: "%.2f", cpu)) %")
-            ears.stop(); if attempt == 1, !added.isEmpty, after.discontinuities != before.discontinuities { continue }
+            ears.stop(); if attempt < 3, source.count > 3 || (attempt == 1 && !added.isEmpty && after.discontinuities != before.discontinuities) { continue }
+            if source.count > 3 { throw XCTSkip("the test player was interrupted \(source.count) times by the machine itself") }
             XCTAssertGreaterThan(r[1].count, 1_300_000); XCTAssertTrue(added.isEmpty, "interruptions only in SawTone's output at \(added)"); XCTAssertEqual(after.overruns, before.overruns); break
         }
     }
@@ -151,11 +153,14 @@ final class SystemAudioTests: XCTestCase {
     }
     func test5_ListensBeforeTakingOver() throws {
         apply(); engine.start(.init(), plan: .init()); wait("listening") { engine.currentInfo().state == .listening }; Thread.sleep(forTimeInterval: 1); XCTAssertEqual(engine.currentInfo().state, .listening, "silence must not trigger the takeover"); XCTAssertEqual(engineTaps().map(\.muteBehavior), [.unmuted], "nothing is muted before sound arrives")
-        try play(tone(1000)); wait("active") { engine.currentInfo().state == .active }
+        try play(tone(1000)); let pid = players.last!.processIdentifier, end = Date().addingTimeInterval(10)
+        while !AudioProcess.all().contains(where: { $0.pid == pid && $0.isPlaying }), Date() < end { Thread.sleep(forTimeInterval: 0.1) }
+        guard Date() < end else { throw XCTSkip("macOS did not start the sound of the test player") }
+        wait("active") { engine.currentInfo().state == .active }
     }
     func test6_WatchdogRecoversFromStalledIO() throws {
         let a = try play(tone(1000)); apply(eq(6)); startActive(); let t = Date(); engine.simulateStall(); wait("restart") { engine.currentInfo().restarts > 0 && engine.currentInfo().state == .active }
-        print("MEASURED watchdog recovery: \(String(format: "%.2f", Date().timeIntervalSince(t))) s"); Thread.sleep(forTimeInterval: 0.5); let ears = try listen([a, own()]); expect(6, "gain") { let l = ears.levels(1000); return l[1] - l[0] }
+        print("MEASURED watchdog recovery: \(String(format: "%.2f", Date().timeIntervalSince(t))) s"); Thread.sleep(forTimeInterval: 0.5); XCTAssertEqual(try lastingGain(6, [a, own()]), 6, accuracy: 0.05, "gain; missing: \(engine.missingSound().map(\.text))")
     }
     func test7_FollowsTheDefaultOutputDevice() throws {
         let first = try XCTUnwrap(OutputDevice.systemDefault()); guard let other = OutputDevice.all().first(where: { $0.uid != first.uid }) else { throw XCTSkip("only one output device") }
@@ -166,7 +171,7 @@ final class SystemAudioTests: XCTestCase {
         print("MEASURED device switch: \(first.name) (\(first.sampleRate) Hz) -> \(other.name) (\(other.sampleRate) Hz) and back")
     }
     func test9_RepeatedStartStop() throws {
-        let a = try play(tone(1000)); apply(eq(6)); for _ in 0..<8 { startActive(); engine.stopNow(); XCTAssertEqual(engine.currentInfo().state, .off); XCTAssertTrue(engineTaps().isEmpty) }
+        let a = try play(tone(1000)); apply(eq(6)); for _ in 0..<8 { startActive(); engine.stopNow(); XCTAssertEqual(engine.currentInfo().state, .off); wait("macOS has removed the taps", 2) { engineTaps().isEmpty } }
         XCTAssertTrue(OutputDevice.all().allSatisfy { !$0.uid.hasPrefix(AggregateDevice.uidPrefix) }, "no routing device is left behind"); startActive(); let ears = try listen([a, own()]); expect(6, "gain") { let l = ears.levels(1000); return l[1] - l[0] }
     }
     /// Clicks, heard at the app and at SawTone's output on one clock: the distance is the delay SawTone adds.

@@ -55,7 +55,12 @@ struct HeadphoneList: View {
                         if mine.isEmpty && included.isEmpty { Text("No model matches “\(search)”. You can import its AutoEQ ParametricEQ.txt file.").font(.label).foregroundStyle(Theme.secondary).padding(6) }
                     }
                 }
-                .onAppear { if let id = model.sound.headphone.profileID { scroll.scrollTo(id, anchor: .center) }; if startsInSearch { searching = true } }
+                .onAppear { if startsInSearch { searching = true } }
+                .task {
+                    // Rows far down are laid out only when they come into view, so the first jump lands near the model, the next one on it.
+                    guard let id = model.sound.headphone.profileID else { return }
+                    for _ in 0..<3 { scroll.scrollTo(id, anchor: .center); try? await Task.sleep(for: .milliseconds(40)) }
+                }
             }
         }
     }

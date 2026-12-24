@@ -84,6 +84,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var stalledTicks = 0
     private var playbackAsked = Date.distantPast
     private var playbackHeardOf: Date?
+    private var triedNewTaps = false
     private var quietSince = Date()
     private var lastHeard: UInt64 = 0
     private let playbackEvents: PropertyListeners
@@ -125,7 +126,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     // MARK: Control (any thread)
 
     func start(_ options: Options, plan: TapPlan) {
-        queue.async { [self] in self.options = options; self.plan = plan; info.relief = 1; rejected = [:]; losses = []; wanted = true; failures = 0; bringUp() }
+        queue.async { [self] in self.options = options; self.plan = plan; info.relief = 1; rejected = [:]; losses = []; wanted = true; failures = 0; triedNewTaps = false; bringUp() }
     }
     func stop() { queue.async { [self] in wanted = false; restartWork?.cancel(); fadeOut(); teardown(); set(.off) } }
     /// Stop for app termination and emergency bypass: when this returns true, macOS plays natively again.
@@ -283,6 +284,8 @@ final class SystemAudioEngine: @unchecked Sendable {
             if !Self.anotherAppIsPlaying() { playbackHeardOf = nil } else if playbackHeardOf == nil { playbackHeardOf = Date() }
             if let since = playbackHeardOf, Date().timeIntervalSince(since) > 3 {
                 if info.route != .mix, let d = info.device, options.tuned[d.uid] == nil { reject(info.route, d, "No sound arrived this way."); bringUp(); return }
+                // macOS 26 sometimes makes a tap that stays silent. Only if a second one hears nothing either, the permission is missing.
+                if !triedNewTaps { triedNewTaps = true; bringUp(); return }
                 if !info.permissionSuspect { info.permissionSuspect = true; publish() }
             }
         }
@@ -291,7 +294,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     private func takeOver() {
         if let d = info.device { verified.insert(key(info.route, d)) }
         verified.insert("mix")                  // the permission is there, which is all the standard route needs
-        info.permissionSuspect = false
+        info.permissionSuspect = false; triedNewTaps = false
         let taps = [globalTap].compactMap { $0 } + appTaps
         if taps.allSatisfy({ $0.update(mute: .mutedWhenTapped) }) {
             st_kernel_set_gate(kernel, true)

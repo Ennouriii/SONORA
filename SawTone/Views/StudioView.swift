@@ -34,7 +34,7 @@ private struct Sidebar: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Circle().fill(EngineText.color(model.engineInfo.shown)).frame(width: 7, height: 7)
-                    Text(EngineText.title(model.engineInfo.shown, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary).lineLimit(1)
+                    Text(EngineText.short(model.engineInfo.shown, bypass: model.bypass)).font(.caption11).foregroundStyle(Theme.secondary).lineLimit(1)
                     Spacer(minLength: 4)
                     Toggle("SawTone", isOn: $model.isOn).toggleStyle(LitSwitch()).controlSize(.mini)
                 }
