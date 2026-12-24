@@ -134,14 +134,17 @@ jobs:
         run: scripts/ci-report.sh "$OUT"
 
   probe:      # one experiment on macOS 26, without the full run: put [probe] in the commit message, and [audio] to skip the app itself
-    name: Probe on macOS 26
+    name: Probe on ${{ matrix.os }}
     if: "contains(github.event.head_commit.message, '[probe]')"
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26, macos-15] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       OUT: ${{ github.workspace }}/build/ci
-      REPORT: SONORA probe
+      REPORT: SONORA probe ${{ matrix.os }}
 
     steps:
       - name: Checkout source code
@@ -154,7 +157,7 @@ jobs:
           xcodebuild build-for-testing -project SONORA.xcodeproj -scheme SONORA -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
 
       - name: Experiment
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           set -o pipefail
           PROBE=1 ONLY=testI_Probe scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"

@@ -180,47 +180,33 @@ final class SystemAudioTests: XCTestCase {
             ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
         }
     }
-    /// Follows known sound through the engine: what the engine receives, what the player plays and what comes out. Not part of the normal run.
+    /// Two apps play, one stutters. Does the engine still receive both, and if not, what brings the sound back? Not part of the normal run.
     func testI_Probe() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SONORA_PROBE"] == "1")
-        continueAfterFailure = true; executionTimeAllowance = 180
-        final class Tape { let data = UnsafeMutablePointer<Float>.allocate(capacity: 48000 * 40); var n = 0, on = false, stalls = [72000, 168000] }
-        let wav = LatencyTest.noise(seconds: 170, rate: 48000), hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try wav.write(to: hiss)
-        let known: [Float] = vDSP.divide(vDSP.integerToFloatingPoint(wav.dropFirst(44).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }, floatingPointType: Float.self), 32768)
-        let a = try play(hiss), began = Date(); apply()
-        func best(_ x: ArraySlice<Float>, _ range: Range<Int>) -> (Int, Double) { let r = max(range.lowerBound, 0)..<min(range.upperBound, known.count - x.count - 1); guard r.count > 1 else { return (0, 0) }; let (d, m) = DelayAnalysis.delay(of: known[r.lowerBound..<r.upperBound + x.count], from: x, limit: r.count); return (r.lowerBound + d, m) }
-        /// Where in the file each piece of the recording comes from.
-        func follow(_ x: [Float], _ around: Int) -> String {
-            guard x.count > 100_000 else { return "\(x.count) frames only" }
-            let block = 1024; var (o, m) = best(x[0..<4096], (around - 480_000)..<(around + 480_000)), events: [String] = [], lost = 0, moves = 0
-            if m < 0.9 { return String(format: "start not found (%.2f)", m) }
-            for i in stride(from: 0, to: x.count - block, by: block) {
-                let piece = x[i..<i + block], here = best(piece, (i + o)..<(i + o + 2)); if here.1 > 0.985 { continue }
-                (_, m) = here; let again = best(piece, (i + o - 6000)..<(i + o + 6000))
-                if again.1 > 0.985 { moves += 1; if events.count < 14 { events.append("\(i):\(again.0 - i - o > 0 ? "+" : "")\(again.0 - i - o)") }; o = again.0 - i }
-                else { lost += 1; if events.count < 14 { events.append("\(i):?\(String(format: "%.2f/%.2f", m, again.1))") } }
+        continueAfterFailure = true; executionTimeAllowance = 600
+        final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
+        let one = try tone(1000, 0.05, seconds: 100), two = try tone(3000, 0.05, seconds: 100)
+        struct Setup { var route: CaptureRoute, frames: Int, own = false, extra = 0 }
+        for s in [Setup(route: .mix, frames: 512), .init(route: .mix, frames: 512, own: true), .init(route: .mix, frames: 128), .init(route: .stream, frames: 256), .init(route: .stream, frames: 128), .init(route: .stream, frames: 128, own: true), .init(route: .stream, frames: 128, extra: 512), .init(route: .split, frames: 128)] {
+            players.forEach { $0.terminate() }; players = []; let a = try play(one); _ = try play(two); let pid = players[0].processIdentifier
+            AggregateDevice.extraTapFrames = s.extra; apply(); startActive(.init(bufferFrames: s.frames, route: s.route), plan: s.own ? TapPlan(apps: [.init(key: "test", source: 1, processes: [a])]) : TapPlan())
+            let tape = Tape(), box = Unmanaged.passRetained(tape), ready = expectation(description: "insert"); let info = engine.currentInfo()
+            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
+            /// Levels over the last 0.5 s.
+            func heard() -> (Bool, Bool, String) { let n = tape.n, x = (0..<Tape.size).map { tape.data[(n + $0) % Tape.size] }, l = [1000.0, 3000].map { level(x, $0, rate: 48000, reference: 0.05, from: 0) }; return (l[0] > -3, l[1] > -3, l.map { String(format: "%.0f", $0) }.joined(separator: "/")) }
+            Thread.sleep(forTimeInterval: 0.8); var notes = ["before \(heard().2)"]
+            for ms in [20, 50, 50, 200, 50] {
+                kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 0.9); var h = heard(); var note = "\(ms) ms: \(h.2)"
+                if !(h.0 && h.1) {
+                    Thread.sleep(forTimeInterval: 2.5); h = heard(); note += ", after 3 s \(h.2)"
+                    for (how, name) in ["mute toggle", "I/O restart", "rebuild"].enumerated() where !(h.0 && h.1) { engine.revive(how); Thread.sleep(forTimeInterval: 0.9); h = heard(); note += ", \(name) \(h.2)" }
+                }
+                notes.append(note)
             }
-            return "\(moves) moves, \(lost) of \(x.count / block) lost [\(events.joined(separator: " "))]"
+            print("MEASURED probe \(s.route.rawValue) \(s.frames)\(s.own ? " own tap" : "")\(s.extra > 0 ? " extra \(s.extra)" : "") (used \(info.route.rawValue) \(info.bufferFrames), span \(engine.stats().spanFrames)): \(notes.joined(separator: " | "))")
+            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow(); box.release()
         }
-        // What reached the device, recorded by another process (scripts/ci-loopback.swift).
-        let loop = try XCTUnwrap(FileHandle(forReadingAtPath: "/tmp/loop.raw"), "no loopback recording")
-        // Another app stutters: does the engine still receive it properly afterwards?
-        let pid = players[0].processIdentifier
-        for (route, frames, own) in [(CaptureRoute.mix, 512, false), (.mix, 512, true), (.mix, 128, false), (.stream, 128, false), (.stream, 128, true), (.stream, 256, false), (.split, 128, false)] {
-            startActive(.init(bufferFrames: frames, route: route), plan: own ? TapPlan(apps: [.init(key: "test", source: 1, processes: [a])]) : TapPlan())
-            let tape = Tape(), box = Unmanaged.passRetained(tape), ready = expectation(description: "insert")
-            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); guard t.on, t.n + Int(n) <= 48000 * 40 else { return }; (t.data + t.n).update(from: l!, count: Int(n)); t.n += Int(n) }, box.toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3); Thread.sleep(forTimeInterval: 0.5)
-            let before = engine.stats(), at = Int(Date().timeIntervalSince(began) * 48000), from = try loop.seekToEnd(); tape.on = true
-            Thread.sleep(forTimeInterval: 1.5); kill(pid, SIGSTOP); Thread.sleep(forTimeInterval: 0.05); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 2); kill(pid, SIGSTOP); Thread.sleep(forTimeInterval: 0.4); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 2)
-            tape.on = false; let after = engine.stats(), to = try loop.seekToEnd(); try loop.seek(toOffset: from); let raw = try loop.read(upToCount: Int(to - from)) ?? Data(), arrived = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow()
-            // The same stutter without SONORA.
-            Thread.sleep(forTimeInterval: 0.5); let at2 = Int(Date().timeIntervalSince(began) * 48000), from2 = try loop.seekToEnd(); Thread.sleep(forTimeInterval: 1.5); kill(pid, SIGSTOP); Thread.sleep(forTimeInterval: 0.05); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 1.5)
-            let to2 = try loop.seekToEnd(); try loop.seek(toOffset: from2); let raw2 = try loop.read(upToCount: Int(to2 - from2)) ?? Data(), alone = raw2.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-            print("MEASURED probe \(route.rawValue) \(frames)\(own ? " own tap" : ""): used \(engine.currentInfo().route.rawValue), jumps \(after.discontinuities - before.discontinuities)")
-            print("MEASURED probe \(route.rawValue) \(frames)\(own ? " own tap" : "")   engine receives: \(follow(Array(UnsafeBufferPointer(start: tape.data, count: tape.n)), at))")
-            print("MEASURED probe \(route.rawValue) \(frames)\(own ? " own tap" : "")   DEVICE PLAYS: \(follow(arrived, at))"); print("MEASURED probe \(route.rawValue) \(frames)\(own ? " own tap" : "")   without SONORA: \(follow(alone, at2))"); box.release()
-        }
+        AggregateDevice.extraTapFrames = 0
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.

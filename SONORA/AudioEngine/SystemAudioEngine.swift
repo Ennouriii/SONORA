@@ -421,6 +421,20 @@ final class SystemAudioEngine: @unchecked Sendable {
         scheduleRestart("Using a larger buffer", after: 0, quiet: true)
     }
 
+    #if DEBUG
+    /// Ways to wake a tap that has gone silent. For an experiment.
+    func revive(_ how: Int) {
+        queue.sync { [self] in
+            let taps = [globalTap].compactMap { $0 } + appTaps
+            switch how {
+            case 0: taps.forEach { _ = $0.update(mute: .unmuted); _ = $0.update(mute: .mutedWhenTapped) }
+            case 1: stopIO(); _ = startIO()
+            default: bringUp()
+            }
+        }
+    }
+    #endif
+
     // MARK: Pausing while nothing plays
 
     private static func anotherAppIsPlaying() -> Bool { AudioProcess.all().contains { $0.isPlaying && $0.pid != getpid() } }
