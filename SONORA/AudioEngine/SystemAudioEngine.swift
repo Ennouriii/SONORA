@@ -185,7 +185,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         let hardware = AudioObject(id: output.id), route = usableRoute(output), setup = options.setup(for: output.uid)
         // A size that suited another route is not taken over to the standard one.
         let frames = route == setup.route ? max(min(setup.frames * info.relief, 1024), setup.frames) : max(setup.frames, 512), trusted = verified.contains(key(route, output))
-        let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix ? nil : output.uid
+        let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix || Self.splitMix ? nil : output.uid
         do {
             let global = try ProcessTap(plan.globalTarget(own: own), mute: mute, name: "SONORA", deviceUID: tapped)
             let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)", deviceUID: tapped) }
@@ -413,6 +413,7 @@ final class SystemAudioEngine: @unchecked Sendable {
             self.lastCallbacks = now
             if abs(sn_io_span(self.io) - self.shownSpan) > Float(self.info.sampleRate / 1000) { self.publishLatency() }
             self.easeIfUnstable()
+            if Self.noGuard { return }
             // Captured on its own, sound arrives only while an app plays.
             if self.stalledTicks >= 3, self.info.route == .split, !Self.anotherAppIsPlaying() { self.stalledTicks = 0 }
             if self.stalledTicks >= 3 { self.stalledTicks = 0; self.scheduleRestart("Audio stopped flowing", after: 0) }
@@ -434,8 +435,9 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     // MARK: Sound that goes missing (see SoundGuard.swift)
 
+    nonisolated(unsafe) static var splitMix = false, noGuard = false     // EXPERIMENT
     /// Only the standard route with its normal buffer has never lost an app.
-    private static func needsGuard(_ route: CaptureRoute, _ frames: Int) -> Bool { route != .mix || frames < 512 }
+    private static func needsGuard(_ route: CaptureRoute, _ frames: Int) -> Bool { !noGuard && (route != .mix || frames < 512) }
 
     private func startGuard() {
         detector.reset()

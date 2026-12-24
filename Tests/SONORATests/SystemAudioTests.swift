@@ -201,6 +201,32 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertEqual(falseAlarms, 0)
         }
     }
+    /// EXPERIMENT: which way of capturing survives an app that stutters, and what does it cost?
+    func testX_Experiment() throws {
+        executionTimeAllowance = 600; continueAfterFailure = true; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
+        let one = try tone(1000, 0.05, seconds: 60), two = try tone(3000, 0.05, seconds: 60), hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 30, rate: 48000).write(to: hiss)
+        struct Setup { var route: CaptureRoute, frames: Int, extra = 0, mix = false }
+        SystemAudioEngine.noGuard = true; defer { SystemAudioEngine.noGuard = false; SystemAudioEngine.splitMix = false; AggregateDevice.extraTapFrames = 0 }
+        for s in [Setup(route: .split, frames: 128, mix: true), .init(route: .split, frames: 256, mix: true), .init(route: .split, frames: 512, mix: true), .init(route: .mix, frames: 128), .init(route: .mix, frames: 256), .init(route: .stream, frames: 128), .init(route: .stream, frames: 128, extra: 512), .init(route: .stream, frames: 128, extra: 1536), .init(route: .stream, frames: 256, extra: 512), .init(route: .split, frames: 256, extra: 512)] {
+            SystemAudioEngine.splitMix = s.mix; let name = "\(s.route.rawValue) \(s.frames)\(s.mix ? " from the mix" : "")\(s.extra > 0 ? " extra \(s.extra)" : "")"
+            players.forEach { $0.terminate() }; players = []; let h = try play(hiss); apply(); AggregateDevice.extraTapFrames = s.extra; startActive(.init(bufferFrames: s.frames, route: s.route)); AggregateDevice.extraTapFrames = 0
+            let ears = [try Listener(groups: [[h], [own()]], bound: true), try Listener(groups: [[h], [own()]])]; listeners += ears; Thread.sleep(forTimeInterval: 0.7); let g0 = engine.stats()
+            let r = Listener.record(ears, 4).map { DelayAnalysis.compare(original: $0[0], played: $0[1], limit: 12000) }, g1 = engine.stats(); ears.forEach { $0.stop() }
+            func delay(_ o: DelayAnalysis.Outcome) -> String { o.delays.isEmpty ? "-" : String(format: "%.1f ms, %d bad", Double(o.delays.sorted()[o.delays.count / 2]) / 48, o.damaged) }
+            let timing = "heard \(delay(r[0])) (stream) \(delay(r[1])) (mix), planned \(String(format: "%.1f", engine.currentInfo().addedMs)), jumps \(g1.discontinuities - g0.discontinuities), span \(Int(g1.spanMin))-\(Int(g1.spanMax))"
+            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier, tape = Tape(), ready = expectation(description: "insert")
+            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
+            func levels() -> [Double] { let n = tape.n, x = (0..<Tape.size).map { tape.data[(n + $0) % Tape.size] }; return [1000.0, 3000].map { level(x, $0, rate: 48000, reference: 0.05, from: 0) } }
+            Thread.sleep(forTimeInterval: 1); var states: [String] = [], g = engine.stats().discontinuities
+            for ms in [0, 60, 60, 60, 200, 200, 200, 400, 400] {
+                if ms > 0 { kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 1.3) }
+                let l = levels(), now = engine.stats().discontinuities; states.append(l.allSatisfy { abs($0) < 0.5 } ? "ok" : l.map { String(format: "%.0f", $0) }.joined(separator: "/") + (now > g ? " (\(now - g) jumps)" : ""))
+                if !l.allSatisfy({ abs($0) < 0.5 }) { engine.stopNow(); startActive(.init(bufferFrames: s.frames, route: s.route)); Thread.sleep(forTimeInterval: 0.7) }; g = engine.stats().discontinuities
+            }
+            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); let used = engine.currentInfo(); engine.stopNow()
+            print("MEASURED try \(name) (used \(used.route.rawValue) \(used.bufferFrames)): \(timing); before, 3 x 60, 3 x 200, 2 x 400 ms: \(states.joined(separator: ", "))")
+        }
+    }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.
     func testH_DirectRouteOverTime() throws {
