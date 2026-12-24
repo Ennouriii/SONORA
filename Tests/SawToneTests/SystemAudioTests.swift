@@ -279,7 +279,7 @@ final class SystemAudioTests: XCTestCase {
             setRate(other); let alone = try play(tone(1000)), control = try listen([alone]).levels(1000)[0]; players.last?.terminate(); setRate(d.sampleRate)
             guard control > -27, control < -25 else { notes.append("\(d.name): no sound at \(other) Hz even without SawTone (\(control) dB)"); continue }
             let a = try play(tone(1000)); apply(eq(6)); startActive(); setRate(other); wait("engine at \(other) Hz") { engine.currentInfo().sampleRate == other && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 1)
-            let g = try lastingGain(6, [a, own()]); print("MEASURED sample rate change on \(d.name): \(d.sampleRate) -> \(other) Hz, +6 dB band -> \(String(format: "%+.3f", g)) dB"); XCTAssertEqual(g, 6, accuracy: 0.05); engine.stopNow(); setRate(d.sampleRate); return
+            let g = try lastingGain(6, [a, own()]); print("MEASURED sample rate change on \(d.name): \(d.sampleRate) -> \(other) Hz, +6 dB band -> \(String(format: "%+.3f", g)) dB, missing \(engine.missingSound().map(\.text))"); XCTAssertEqual(g, 6, accuracy: 0.05, "\(engine.stats()); \(engine.currentInfo())"); engine.stopNow(); setRate(d.sampleRate); return
         }
         print("MEASURED sample rate change: not testable here: \(notes.joined(separator: "; "))"); throw XCTSkip(notes.joined(separator: "; "))
     }

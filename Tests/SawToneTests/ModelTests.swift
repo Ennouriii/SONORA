@@ -233,6 +233,9 @@ final class ModelTests: XCTestCase {
         }
         // A gap that is over again needs no repair, which would be another click.
         for gap in [0.2, 0.5, 0.8] { for left in [0.0, 0.5] { for k in 0..<6 { let start = 20 + Double(k) * 0.26; XCTAssertEqual(alarms(40, share: { $0 > start && $0 < start + gap ? left : 1 }) { _ in 0.0025 }.found, [], "\(gap) s with \(left) left, from \(start) s") } } }
+        // Nothing arrives from the very beginning, for example after the output changed. Sound that only begins late is not that.
+        let deaf = alarms(30, repairs: 2, share: { _ in 0 }) { _ in 0.0025 }.found; XCTAssertEqual(deaf.count, 2); XCTAssertLessThan(try XCTUnwrap(deaf.first), 3); XCTAssertLessThan(try XCTUnwrap(deaf.last), 6)
+        for k in 0..<60 { let start = Double(k) * 0.11; XCTAssertEqual(alarms(12) { $0 > start ? 0.0025 : 0 }.found, [], "begins at \(start) s"); XCTAssertEqual(alarms(12) { $0 > start && $0 < start + 0.3 ? 0.0025 : 0 }.found, [], "0.3 s of sound at \(start) s") }
         func mixed(_ t: Double) -> Double {
             if t < 8 { return Int(t * 10) % 7 < 2 ? 0.005 : 0 }
             if t < 12.4 { return 0.00125 }

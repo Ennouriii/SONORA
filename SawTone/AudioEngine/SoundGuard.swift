@@ -18,7 +18,8 @@ struct SoundWatch {
     private var lastCheck: Double?
     private var began = -Double.infinity            // when that check started
     private var fell: Double?                       // the level before a drop that nothing has explained yet
-    private var silentWait = 10.0, eager = false
+    /// A tap can be deaf from the beginning, so silence after a start is looked into soon, then less and less often.
+    private var silentWait = 1.5, eager = false
     private var goal: Double?                       // the level that the last repair has to bring back
     private var repaired: (time: Double, heard: Double)?
     /// Whether the last repair brought the sound back.
