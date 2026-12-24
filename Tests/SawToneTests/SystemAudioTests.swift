@@ -137,8 +137,9 @@ final class SystemAudioTests: XCTestCase {
             ears.stop(); if attempt < 3, source.count > 3 || (!added.isEmpty && (attempt == 1 || after.discontinuities != before.discontinuities)) { continue }
             if source.count > 3 { throw XCTSkip("the test player was interrupted \(source.count) times by the machine itself") }
             XCTAssertGreaterThan(r[1].count, 1_300_000)
-            // A jump of the clock means that the whole machine stood still. What SawTone makes of that is up to testJ.
-            if !added.isEmpty, after.discontinuities != before.discontinuities { throw XCTSkip("the machine itself stood still in all three attempts") }
+            // A jump of the clock means that the whole machine stood still: interruptions and overruns in that window prove
+            // nothing about SawTone. What SawTone makes of a standstill is up to testJ.
+            if after.discontinuities != before.discontinuities, !added.isEmpty || after.overruns != before.overruns { throw XCTSkip("the machine itself stood still in all three attempts") }
             XCTAssertTrue(added.isEmpty, "interruptions only in SawTone's output at \(added)"); XCTAssertEqual(after.overruns, before.overruns); break
         }
     }
