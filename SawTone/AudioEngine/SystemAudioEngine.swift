@@ -63,7 +63,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var device: AggregateDevice?
     private var procID: AudioDeviceIOProcID?
     private var watch = SoundWatch()
-    private var check: (reference: LevelReference, verdict: SoundCheck)?
+    private var check: (reference: LevelReference, verdict: SoundCheck, torn: Bool)?
     private var strikes = 0
     private var guardTimer: DispatchSourceTimer?
     private var guardPausedUntil = Date.distantPast
@@ -433,19 +433,19 @@ final class SystemAudioEngine: @unchecked Sendable {
     /// Only while SawTone really plays, so that nothing here can ask for a permission.
     private func checkForMissingSound() {
         guard procID != nil, info.state == .active, !info.idle, Date() > guardPausedUntil else { check = nil; watch.reset(); return }
-        let time = ProcessInfo.processInfo.systemUptime, heard = st_io_energy(io) / info.sampleRate
+        let time = ProcessInfo.processInfo.systemUptime, heard = st_io_energy(io) / info.sampleRate, holes = st_io_holes(io)
         if var now = check {
-            _ = watch.add(time: time, heard: heard, checking: true)
-            let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy); check = now
+            _ = watch.add(time: time, heard: heard, holes: holes, checking: true)
+            let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy, holes: holes, referenceHoles: now.reference.holes); check = now
             guard let verdict else { return }
-            check = nil; watch.checked(time: time, wasMissing: verdict == .missing)
+            check = nil; watch.checked(time: time, wasMissing: verdict == .missing, torn: now.torn)
             if verdict == .missing { fetchBack(now.verdict) }
             return
         }
-        guard let reason = watch.add(time: time, heard: heard) else { return }
+        guard let reason = watch.add(time: time, heard: heard, holes: holes) else { return }
         watch.checkStarts(time: time)
-        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, wasMissing: false); return }
-        check = (new, SoundCheck()); info.checks += 1
+        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, wasMissing: false, torn: reason == .torn); return }
+        check = (new, SoundCheck(), reason == .torn); info.checks += 1
     }
     /// First the gentle way. If that did not bring the sound back, new taps, then the safest route. If nothing helps, the
     /// guard itself is probably wrong.
@@ -458,7 +458,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         strikes = again ? strikes + 1 : 1; watch.repairStarts(level: found.goal)
         losses.removeAll { now.timeIntervalSince($0) > 600 }; losses.append(now); info.losses += 1
         func note(_ action: String) {
-            missing.append(MissingSound(route: info.route, frames: info.bufferFrames, wanted: found.wanted, got: found.got, length: found.length, action: action))
+            missing.append(MissingSound(route: info.route, frames: info.bufferFrames, wanted: found.wanted, got: found.got, length: found.length, torn: found.torn, action: action))
             if missing.count > 40 { missing.removeFirst() }
         }
         let canBeSafer = info.route != .mix || info.bufferFrames < 512, often = losses.count > 5 && canBeSafer

@@ -7,21 +7,27 @@
 //  A tap made afterwards does hear it. So when the sound drops suddenly, and now and then as a routine, the guard opens
 //  a new, unmuted tap for a second or two and compares how much energy arrives there and at the engine. That is
 //  inaudible, and nothing is kept or played.
+//
+//  After a moment in which the whole Mac was overloaded, a tap can also deliver every buffer with a piece missing, for
+//  good. That crackles, and it can cost so little energy that a comparison shows nothing. The I/O callback counts such
+//  holes. If the new tap has none, the engine's tap is damaged.
 import CoreAudio
 import Foundation
 
 /// Decides when a check is worth it, from the energy the engine has received so far (in full-scale seconds).
 struct SoundWatch {
-    enum Reason { case silence, drop, routine }
+    enum Reason { case silence, drop, routine, torn }
     static let floor = 1e-7                         // -70 dBFS: quieter than that, nobody can tell
-    private var history: [(time: Double, heard: Double)] = []
+    private var history: [(time: Double, heard: Double, holes: UInt32)] = []
     private var lastCheck: Double?
     private var began = -Double.infinity            // when that check started
     private var fell: Double?                       // the level before a drop that nothing has explained yet
     /// A tap can be deaf from the beginning, so silence after a start is looked into soon, then less and less often.
     private var silentWait = 1.5, eager = false
     private var goal: Double?                       // the level that the last repair has to bring back
-    private var repaired: (time: Double, heard: Double)?
+    private var repaired: (time: Double, heard: Double, holes: UInt32)?
+    /// Sound can have holes of its own, so checks that find nothing wrong with them become rare.
+    private var tornWait = 0.3
     /// Whether the last repair brought the sound back.
     private(set) var repairWorked = false
 
@@ -31,14 +37,15 @@ struct SoundWatch {
     mutating func repairStarts(level: Double) { goal = level; repaired = nil; repairWorked = false }
     /// Ten times a second, also during a check: whatever goes missing then is missing in the new tap as well, so it
     /// takes another check to find it. That is why a drop is remembered until the sound is back or was checked.
-    mutating func add(time: Double, heard: Double, checking: Bool = false) -> Reason? {
-        history.append((time, heard)); if history.count > 14 { history.removeFirst() }
+    mutating func add(time: Double, heard: Double, holes: UInt32 = 0, checking: Bool = false) -> Reason? {
+        history.append((time, heard, holes)); if history.count > 14 { history.removeFirst() }
         let since = time - (lastCheck ?? time); if lastCheck == nil { lastCheck = time }
         if let goal {
             if let then = repaired {
-                if time - then.time > 1 { repairWorked = (heard - then.heard) / (time - then.time) >= goal; if !repairWorked { fell = goal }; self.goal = nil }
-            } else { repaired = (time, heard) }
+                if time - then.time > 1 { repairWorked = (heard - then.heard) / (time - then.time) >= goal && holes &- then.holes < 4; if !repairWorked { fell = goal }; self.goal = nil }
+            } else { repaired = (time, heard, holes) }
         }
+        if !checking, since > tornWait, let from = history.first(where: { $0.time > time - 0.45 && $0.time >= lastCheck ?? 0 }), holes &- from.holes >= 4 { return .torn }
         guard history.count == 14 else { return nil }
         let a = history[0], b = history[10], c = history[13]
         let before = (b.heard - a.heard) / (b.time - a.time), now = (c.heard - b.heard) / (c.time - b.time)
@@ -51,25 +58,27 @@ struct SoundWatch {
         return now > Self.floor && since > 30 ? .routine : nil
     }
     mutating func checkStarts(time: Double) { began = time; fell = nil }
-    mutating func checked(time: Double, wasMissing: Bool) { lastCheck = time; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
+    mutating func checked(time: Double, wasMissing: Bool, torn: Bool = false) { lastCheck = time; tornWait = torn && !wasMissing ? min(tornWait * 3, 60) : 0.3; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
 }
 
 /// The verdict of one check. `reference` is what the new tap has received since the check began.
 struct SoundCheck {
     enum Verdict { case fine, missing }
-    private typealias Sample = (time: Double, heard: Double, reference: Double)
+    private typealias Sample = (time: Double, heard: Double, reference: Double, holes: UInt32, referenceHoles: UInt32)
     private var samples: [Sample] = []
     private var from: Double?
     private var suspicious = 0
     /// What the new tap and the engine received, in full-scale seconds, and for how long.
     private(set) var wanted = 0.0, got = 0.0, length = 0.0
+    /// The sound arrived, but with holes that the new tap did not have.
+    private(set) var torn = false
     /// The level that a repair has to bring back. Music varies, so this is less than what was heard.
-    var goal: Double { wanted / max(length, 0.1) * (got == 0 ? 0.5 : 0.85) }
+    var goal: Double { wanted / max(length, 0.1) * (got == 0 || torn ? 0.5 : 0.85) }
 
     /// The engine gets 0.2 s more at the start and 0.1 s more at the end than the reference. That covers the different
     /// delays of the two ways, so sound that starts, stops or pulses during a check is never taken for a loss.
-    mutating func add(time: Double, heard: Double, reference: Double) -> Verdict? {
-        samples.append((time, heard, reference))
+    mutating func add(time: Double, heard: Double, reference: Double, holes: UInt32 = 0, referenceHoles: UInt32 = 0) -> Verdict? {
+        samples.append((time, heard, reference, holes, referenceHoles))
         let begin = samples[0]
         guard let from else {
             if reference > 0 { self.from = max(time + 0.05, begin.time + 0.3) } else if time - begin.time > 1.5 { return .fine }
@@ -78,7 +87,8 @@ struct SoundCheck {
         func last(_ t: Double) -> Sample? { samples.last { $0.time <= t + 0.02 } }
         guard let first = samples.first(where: { $0.time >= from - 0.02 }), let to = last(time - 0.1), let early = last(first.time - 0.3) else { return nil }
         length = to.time - first.time; wanted = to.reference - first.reference; got = heard - early.heard
-        let loud = wanted > SoundWatch.floor * length
+        let loud = wanted > SoundWatch.floor * length, mine = holes &- first.holes, theirs = referenceHoles &- first.referenceHoles
+        if loud, mine >= 4, theirs * 4 <= mine, let r = last(time - 0.15), holes != r.holes { torn = true; return .missing }
         guard length >= 0.3 else { return nil }
         if loud, heard - begin.heard < 1e-12 { got = 0; return .missing }
         guard length >= 1.2 else { return nil }
@@ -93,11 +103,11 @@ struct SoundCheck {
 /// One time that sound went missing, for the latency report.
 struct MissingSound: Equatable, Sendable {
     var time = Date(), route = CaptureRoute.mix, frames = 0
-    var wanted = 0.0, got = 0.0, length = 0.0
+    var wanted = 0.0, got = 0.0, length = 0.0, torn = false
     var action = ""
     var text: String {
         let share = wanted > 0 ? got / wanted * 100 : 0
-        return "\(time.formatted(date: .omitted, time: .standard)) \(route.rawValue) \(frames): received \(got == 0 ? "nothing" : "\(Int(share)) %") for \(String(format: "%.1f", length)) s; \(action)"
+        return "\(time.formatted(date: .omitted, time: .standard)) \(route.rawValue) \(frames): received \(got == 0 ? "nothing" : "\(Int(share)) %")\(torn ? " with holes" : "") for \(String(format: "%.1f", length)) s; \(action)"
     }
 }
 
@@ -120,4 +130,5 @@ final class LevelReference {
         st_meter_destroy(meter)
     }
     var energy: Double { st_meter_energy(meter) / rate }
+    var holes: UInt32 { st_meter_holes(meter) }
 }

@@ -15,6 +15,6 @@ jobs:
       - run: |
           set -o pipefail; mkdir -p "$OUT";
           xcodebuild build-for-testing -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\\*\\*" | sort -u
-          ONLY="testP_AfterAStall test2_NoGapsWhileRunning testF_ShortRoutes" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed"
+          ONLY="testJ_SoundIsWholeAgainAfterAStall testP_AfterAStall testI_AppThatStuttersIsNotLost testF_ShortRoutes" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed"
       - if: always()
         run: scripts/ci-report.sh "$OUT"

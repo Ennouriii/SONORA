@@ -11,6 +11,21 @@
 #endif
 
 namespace {
+/// Finds silence that is cut into running sound: 8 to 8192 exact zeros, with sound that neither fades out nor in around them.
+struct HoleFinder {
+    float last = 0, before = 0, level = 0; int zeros = 0;
+    uint32_t add(const STSourceBuffer &s, int frames) {
+        uint32_t found = 0;
+        for (int i = 0; i < frames; ++i) {
+            const float v = std::max(std::fabs(s.left[i * s.stride]), std::fabs(s.right[i * s.stride]));
+            if (v == 0) { if (zeros++ == 0) before = last; if (zeros > 8192) zeros = 8193; continue; }
+            level = std::max(v, level * 0.99995f);
+            if (zeros >= 8 && zeros <= 8192) { const float edge = std::max(0.1f * level, 1e-4f); if (before > edge && v > edge) ++found; }
+            zeros = 0; last = v;
+        }
+        return found;
+    }
+};
 /// Audio on its way from the capture callback to the playback callback of the split route.
 struct Bridge {
     static constexpr uint64_t kFrames = 8192, kMask = kFrames - 1;
@@ -41,6 +56,8 @@ struct STIO {
     std::atomic<float> load{0}, peak{0}, span{0}, spanMin{0}, spanMax{0};
     std::atomic<int32_t> frames{0}, inputs{0}, tapChannels{0};
     std::atomic<double> energy{0};
+    std::atomic<uint32_t> holes{0};
+    HoleFinder finders[ST_MAX_SOURCES];
 };
 
 STIO *st_io_create(STKernel *kernel) {
@@ -51,12 +68,13 @@ STIO *st_io_create(STKernel *kernel) {
 }
 void st_io_destroy(STIO *io) { delete io; }
 void st_io_configure(STIO *io, STIOLayout layout, double sampleRate) { io->layout = layout; io->sampleRate = sampleRate; st_io_clock_restarts(io); io->load = 0; io->peak = 0; io->span = 0; io->spanMin = 0; io->spanMax = 0; }
-void st_io_clock_restarts(STIO *io) { io->expected = -1; io->settling = 50; io->bridge.reset(); }
+void st_io_clock_restarts(STIO *io) { io->expected = -1; io->settling = 50; io->bridge.reset(); for (auto &f : io->finders) f = HoleFinder(); }
 void st_io_layout_set_source(STIOLayout *l, int tap, int source) { if (tap >= 0 && tap < ST_MAX_SOURCES) l->sourceForTap[tap] = source; }
 uint64_t st_io_callback_count(const STIO *io) { return io->callbacks.load(std::memory_order_relaxed); }
 float st_io_span(const STIO *io) { return io->span.load(std::memory_order_relaxed); }
 uint32_t st_io_faults(const STIO *io) { return io->gaps.load(std::memory_order_relaxed) + io->overruns.load(std::memory_order_relaxed); }
 double st_io_energy(const STIO *io) { return io->energy.load(std::memory_order_relaxed); }
+uint32_t st_io_holes(const STIO *io) { return io->holes.load(std::memory_order_relaxed); }
 void st_io_read_stats(STIO *io, STIOStats *o) {
     o->callbacks = io->callbacks; o->discontinuities = io->gaps; o->overruns = io->overruns;
     o->load = io->load; o->peakLoad = io->peak.exchange(0);
@@ -97,8 +115,11 @@ int collect(STIO *io, const AudioBufferList *in, int frames, STSourceBuffer *sou
     return count;
 }
 
-/// Energy of all sources together. There is one writer, so load and store are enough.
-void meter(std::atomic<double> &total, const STSourceBuffer *sources, int count, int frames) {
+/// Energy of all sources together, and the holes in them. There is one writer, so load and store are enough.
+void meter(std::atomic<double> &total, std::atomic<uint32_t> &holes, HoleFinder *finders, const STSourceBuffer *sources, int count, int frames) {
+    uint32_t found = 0;
+    for (int s = 0; s < count; ++s) found += finders[s].add(sources[s], frames);
+    if (found) holes.store(holes.load(std::memory_order_relaxed) + found, std::memory_order_relaxed);
     double sum = 0;
     for (int i = 0; i < frames; ++i) {
         float mid = 0;
@@ -164,7 +185,7 @@ OSStatus st_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList
     if (frames <= 0) return noErr;
     STSourceBuffer sources[ST_MAX_SOURCES];
     const int count = collect(io, in, frames, sources);
-    meter(io->energy, sources, count, frames);
+    meter(io->energy, io->holes, io->finders, sources, count, frames);
     render(io, sources, count, Outputs(io->layout, out), 0, frames);
     if (inTime && outTime && (inTime->mFlags & outTime->mFlags & kAudioTimeStampHostTimeValid)) noteSpan(io, (double)(int64_t)(outTime->mHostTime - inTime->mHostTime) * io->ticksToSeconds);
     finish(io, started, outTime, frames, in ? in->mNumberBuffers : 0, true);
@@ -179,7 +200,7 @@ OSStatus st_io_capture_proc(AudioObjectID, const AudioTimeStamp *, const AudioBu
     const int frames = std::min((int)(in->mBuffers[first].mDataByteSize / (in->mBuffers[first].mNumberChannels * sizeof(float))), (int)Bridge::kFrames / 2);
     if (frames <= 0) return noErr;
     STSourceBuffer sources[ST_MAX_SOURCES];
-    meter(io->energy, sources, collect(io, in, frames, sources), frames);
+    meter(io->energy, io->holes, io->finders, sources, collect(io, in, frames, sources), frames);
     const uint64_t w = br.written.load(std::memory_order_relaxed);
     for (int t = 0; t < io->layout.tapCount && t < ST_MAX_SOURCES; ++t) {
         float *to = br.tap(t); const auto index = first + (UInt32)t;
@@ -242,10 +263,11 @@ OSStatus st_io_play_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffe
 
 // MARK: Meter
 
-struct STMeter { int buffer; std::atomic<double> energy{0}; };
+struct STMeter { int buffer; std::atomic<double> energy{0}; std::atomic<uint32_t> holes{0}; HoleFinder finder; };
 STMeter *st_meter_create(int buffer) { auto *m = new STMeter(); m->buffer = std::max(buffer, 0); return m; }
 void st_meter_destroy(STMeter *m) { delete m; }
 double st_meter_energy(const STMeter *m) { return m->energy.load(std::memory_order_relaxed); }
+uint32_t st_meter_holes(const STMeter *m) { return m->holes.load(std::memory_order_relaxed); }
 OSStatus st_meter_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *, AudioBufferList *, const AudioTimeStamp *, void *client) {
     auto *m = static_cast<STMeter *>(client);
     if (!in || in->mNumberBuffers <= (UInt32)m->buffer) return noErr;
@@ -254,7 +276,7 @@ OSStatus st_meter_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferL
     if (!b.mData || ch < 1) return noErr;
     const float *d = static_cast<const float *>(b.mData);
     const STSourceBuffer s = {d, ch > 1 ? d + 1 : d, ch, 0};
-    meter(m->energy, &s, 1, (int)(b.mDataByteSize / ((UInt32)ch * sizeof(float))));
+    meter(m->energy, m->holes, &m->finder, &s, 1, (int)(b.mDataByteSize / ((UInt32)ch * sizeof(float))));
     return noErr;
 }
 

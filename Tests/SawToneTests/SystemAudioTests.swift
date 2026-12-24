@@ -134,9 +134,12 @@ final class SystemAudioTests: XCTestCase {
             let ears = try listen([a, own()]), r = ears.record(30), after = engine.stats(), source = breaks(r[0]), output = breaks(r[1])
             let added = output.filter { o in !source.contains { abs($0 - o) < 9600 } }
             print("MEASURED stability: 40 s run, \(r[1].count) frames compared; interruptions in the player itself \(source.count), in SawTone's output \(output.count), of those only in SawTone \(added.count); timestamp jumps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns); audio thread load \(String(format: "%.2f", after.load * 100)) %, engine CPU \(String(format: "%.2f", cpu)) %")
-            ears.stop(); if attempt < 3, source.count > 3 || (attempt == 1 && !added.isEmpty && after.discontinuities != before.discontinuities) { continue }
+            ears.stop(); if attempt < 3, source.count > 3 || (!added.isEmpty && (attempt == 1 || after.discontinuities != before.discontinuities)) { continue }
             if source.count > 3 { throw XCTSkip("the test player was interrupted \(source.count) times by the machine itself") }
-            XCTAssertGreaterThan(r[1].count, 1_300_000); XCTAssertTrue(added.isEmpty, "interruptions only in SawTone's output at \(added)"); XCTAssertEqual(after.overruns, before.overruns); break
+            XCTAssertGreaterThan(r[1].count, 1_300_000)
+            // A jump of the clock means that the whole machine stood still. What SawTone makes of that is up to testJ.
+            if !added.isEmpty, after.discontinuities != before.discontinuities { throw XCTSkip("the machine itself stood still in all three attempts") }
+            XCTAssertTrue(added.isEmpty, "interruptions only in SawTone's output at \(added)"); XCTAssertEqual(after.overruns, before.overruns); break
         }
     }
     func test3_PerApplicationVolumeAndExclusion() throws {
@@ -193,11 +196,11 @@ final class SystemAudioTests: XCTestCase {
         for route in [CaptureRoute.stream, .split] {
             apply(eq(12)); startActive(.init(bufferFrames: 256, route: route)); let info = engine.currentInfo()
             print("MEASURED route \(route.rawValue): in use \(info.route.rawValue), \(info.bufferFrames) frames, adds \(String(format: "%.1f", info.addedMs)) ms\(info.routeProblem.map { "; not possible: " + $0 } ?? "")")
-            XCTAssertEqual(info.route, route); let ears = try listen([a, own()]); func gain() -> Double { let l = ears.levels(1000); return l[1] - l[0] }
-            expect(12, "+12 dB through \(route)", gain); XCTAssertEqual(engineTaps().map(\.muteBehavior), [.mutedWhenTapped])
-            engine.simulateStall(); wait("recovery") { engine.currentInfo().builds > info.builds && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 0.5); expect(12, "after recovery", gain)
-            engine.update(plan: TapPlan(apps: [.init(key: "test", source: 1, processes: [a])])); Thread.sleep(forTimeInterval: 0.6); apply(eq(12), sources: [.init(index: 1, settings: { var s = AppMixSettings(name: "test"); s.gain = -6; return s }(), preset: nil)]); expect(6, "own volume through \(route)", gain)
-            ears.stop(); engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
+            XCTAssertEqual(info.route, route); let both = [a, try own()]
+            XCTAssertEqual(try lastingGain(12, both), 12, accuracy: 0.05, "+12 dB through \(route)"); XCTAssertEqual(engineTaps().map(\.muteBehavior), [.mutedWhenTapped])
+            engine.simulateStall(); wait("recovery") { engine.currentInfo().builds > info.builds && engine.currentInfo().state == .active }; Thread.sleep(forTimeInterval: 0.5); XCTAssertEqual(try lastingGain(12, both), 12, accuracy: 0.05, "after recovery")
+            engine.update(plan: TapPlan(apps: [.init(key: "test", source: 1, processes: [a])])); Thread.sleep(forTimeInterval: 0.6); apply(eq(12), sources: [.init(index: 1, settings: { var s = AppMixSettings(name: "test"); s.gain = -6; return s }(), preset: nil)]); XCTAssertEqual(try lastingGain(6, both), 6, accuracy: 0.05, "own volume through \(route)")
+            engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty)
         }
     }
     /// On macOS 26 a short route can lose an app for good after that app stuttered. The guard has to get it back, and it
@@ -226,7 +229,6 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertEqual(found.prefix(pulsing).filter { $0.got > 0 }.count, 0, "false alarms with pulsing sound"); XCTAssertEqual(starting, 0, "false alarms while apps start and stop")
         }
     }
-    // PROBE-BEGIN
     /// Every real-time slot of the machine is taken for a moment, as on a badly overloaded Mac.
     private func stall(_ ms: Double) {
         var tb = mach_timebase_info_data_t(); mach_timebase_info(&tb); let unit = 1e6 * Double(tb.denom) / Double(tb.numer)
@@ -239,6 +241,23 @@ final class SystemAudioTests: XCTestCase {
             t.qualityOfService = .userInteractive; t.start()
         }
     }
+    /// After such a moment macOS 26 can deliver every buffer with a piece missing, without end. SawTone has to notice and
+    /// reconnect. What counts is the sound inside SawTone: a tap that listens from outside can be damaged as well.
+    func testJ_SoundIsWholeAgainAfterAStall() throws {
+        executionTimeAllowance = 200; try play(tone(440, 0.1, seconds: 180)); apply(); let kernel = engine.kernel; startActive(); st_kernel_set_analyzer_enabled(kernel, true); Thread.sleep(forTimeInterval: 1.5)
+        for ms in [100.0, 200, 300, 300, 300, 300] {
+            stall(ms); let known = engine.missingSound().count; var picture = "", longest = 0, now = 0
+            for _ in 0..<32 {
+                Thread.sleep(forTimeInterval: 0.2); var l = [Float](repeating: 0, count: 9600), r = l; guard st_kernel_copy_analyzer(kernel, false, &l, &r, 9600) else { picture += "?"; continue }
+                let bad = (2..<9600).reduce(0) { $0 + (abs(l[$1] - 2 * l[$1 - 1] + l[$1 - 2]) > 0.004 ? 1 : 0) }, silent = !l.contains { abs($0) > 0.05 }
+                now = bad > 9 || silent ? now + 1 : 0; longest = max(longest, now); picture += silent ? "_" : bad > 9 ? "X" : bad > 0 ? "x" : "."
+            }
+            print("MEASURED \(Int(ms)) ms stall of the Mac: \(picture) (0.2 s each; X damaged, _ silent), \(String(format: "%.1f", Double(longest) * 0.2)) s until the sound was whole; \(engine.missingSound().dropFirst(known).map(\.text))")
+            XCTAssertLessThan(longest, 15, "still damaged or silent after 3 s")
+        }
+        st_kernel_set_analyzer_enabled(kernel, false)
+    }
+    // PROBE-BEGIN
     func testP_AfterAStall() throws {
         executionTimeAllowance = 590
         func spots(_ x: ArraySlice<Float>) -> [Int] { var f: [Int] = []; for i in (x.startIndex + 2)..<x.endIndex where abs(x[i] - 2 * x[i - 1] + x[i - 2]) > 0.004 { if let l = f.last, i - l < 8 { continue }; f.append(i) }; return f }
@@ -249,9 +268,9 @@ final class SystemAudioTests: XCTestCase {
             startActive(.init(bufferFrames: frames, route: route))
             for ms in route == .mix ? [0.0, 20, 60, 150, 300, 60, 150, 300, 300, 300] : [0.0, 20, 60, 150, 300] {
                 let both = try listen([a, own()]), alone = try listen([own()]), before = engine.stats(), known = engine.missingSound().count, info = engine.currentInfo()
-                var pre: [Character] = [], post: [Character] = []; let done = DispatchSemaphore(value: 0)
+                var shape: [Float]?; var pre: [Character] = [], post: [Character] = []; let done = DispatchSemaphore(value: 0)
                 Thread.detachNewThread {
-                    for _ in 0..<28 { Thread.sleep(forTimeInterval: 0.25); for side in [false, true] { var l = [Float](repeating: 0, count: 8000), r = l; let ok = st_kernel_copy_analyzer(kernel, side, &l, &r, 8000); let c = ok ? sign(l[...]) : "?"; if side { post.append(c) } else { pre.append(c) } } }
+                    for _ in 0..<28 { Thread.sleep(forTimeInterval: 0.25); for side in [false, true] { var l = [Float](repeating: 0, count: 8000), r = l; let ok = st_kernel_copy_analyzer(kernel, side, &l, &r, 8000); let c = ok ? sign(l[...]) : "?"; if !side, c == "X", shape == nil { shape = l }; if side { post.append(c) } else { pre.append(c) } } }
                     done.signal()
                 }
                 Thread.detachNewThread { Thread.sleep(forTimeInterval: 1); if ms > 0 { self.stall(ms) } }
@@ -260,6 +279,7 @@ final class SystemAudioTests: XCTestCase {
                 let r = Listener.record([both, alone], 7); done.wait(); late2.wait(); let l = late?.record(1.5) ?? [[]], after = engine.stats()
                 print("MEASURED stall \(route.rawValue) \(frames), \(Int(ms)) ms: gaps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), builds \(engine.currentInfo().builds - info.builds), lost: \(engine.missingSound().dropFirst(known).map(\.text))")
                 print("MEASURED   player    \(picture(r[0][0]))"); print("MEASURED   engine in \(String(pre))"); print("MEASURED   engine out\(String(post))"); print("MEASURED   listener1 \(picture(r[0][1]))"); print("MEASURED   listener2 \(picture(r[1][0]))"); print("MEASURED   new one   \(picture(l[0]))   (after 7 s)")
+                if let x = shape { var runs: [String] = [], n = 0; for i in 1..<x.count { if x[i] == 0 { n += 1 } else { if n >= 4 { runs.append("\(n)@\(i - n) (\(String(format: "%.3f", x[i - n - 1 < 0 ? 0 : i - n - 1]))|\(String(format: "%.3f", x[i])))") }; n = 0 } }; print("MEASURED   zeros in the engine's input, 8000 frames: \(runs.prefix(12).joined(separator: ", "))") }
                 let own = r[0][1], s = spots(own[...]); if !s.isEmpty { print("MEASURED   spots \(s.count): \(s.prefix(14).map { "\($0)" }.joined(separator: " ")); steps at the end \(zip(s.suffix(13), s.suffix(12)).map { "\($1 - $0)" }.joined(separator: " "))") }
                 both.stop(); alone.stop(); late?.stop()
             }

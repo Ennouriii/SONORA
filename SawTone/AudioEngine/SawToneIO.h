@@ -44,6 +44,8 @@ float st_io_span(const STIO *io);
 uint32_t st_io_faults(const STIO *io);
 /// Sum of the squares of everything received, as (left + right) / 2. Only ever grows.
 double st_io_energy(const STIO *io);
+/// Short holes of perfect silence cut into the sound received. Music has none, a damaged tap has one in every buffer.
+uint32_t st_io_holes(const STIO *io);
 
 OSStatus st_io_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
                     AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
@@ -54,11 +56,12 @@ OSStatus st_io_capture_proc(AudioObjectID device, const AudioTimeStamp *now, con
 OSStatus st_io_play_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
                          AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
 
-/// The same sum for the first tap of any other device. See SoundGuard.swift.
+/// The same two for the first tap of any other device. See SoundGuard.swift.
 typedef struct STMeter STMeter;
 STMeter *st_meter_create(int buffer);
 void st_meter_destroy(STMeter *meter);
 double st_meter_energy(const STMeter *meter);
+uint32_t st_meter_holes(const STMeter *meter);
 OSStatus st_meter_proc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
                        AudioBufferList *output, const AudioTimeStamp *outputTime, void *_Nullable client);
 
