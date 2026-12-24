@@ -214,13 +214,21 @@ final class SystemAudioTests: XCTestCase {
             // The engine counts on from one round to the next.
             let start = engine.currentInfo(), known = engine.missingSound().count; startActive(.init(bufferFrames: frames, route: route)); let c0 = cpuTime(); Thread.sleep(forTimeInterval: 8); let cpu = (cpuTime() - c0) / 8 * 100, listens = engine.currentInfo().checks - start.checks, pulsing = engine.currentInfo().losses - start.losses
             let short = try tone(800, 0.05, seconds: 1.3); for _ in 0..<4 { try play(short); Thread.sleep(forTimeInterval: 1) }; let starting = engine.currentInfo().losses - start.losses - pulsing
-            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier; st_kernel_set_analyzer_enabled(engine.kernel, true)
+            players.forEach { $0.terminate() }; players = []; let first = try play(one), second = try play(two), pid = players[0].processIdentifier; st_kernel_set_analyzer_enabled(engine.kernel, true)
             /// Both tones over the last 0.25 s.
             func heard() -> Bool { var l = [Float](repeating: 0, count: 12000), r = l; return st_kernel_copy_analyzer(engine.kernel, true, &l, &r, 12000) && [1000.0, 3000].allSatisfy { abs(level(l, $0, rate: 48000, reference: 0.05, from: 0)) < 1 } }
             Thread.sleep(forTimeInterval: 1); let before = engine.currentInfo(); var times: [String] = []
             for ms in [50, 200, 400, 200] {
                 kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); let began = Date(); Thread.sleep(forTimeInterval: 0.3)
-                wait("\(route) \(frames): both apps are heard after \(ms) ms", 20) { heard() }; times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
+                let end = Date().addingTimeInterval(20); while !heard(), Date() < end { Thread.sleep(forTimeInterval: 0.02) }
+                if !heard() {
+                    // Is it SawTone, or did the player itself fall silent?
+                    var l = [Float](repeating: 0, count: 12000), r = l; st_kernel_copy_analyzer(engine.kernel, true, &l, &r, 12000)
+                    let inside = [1000.0, 3000].map { level(l, $0, rate: 48000, reference: 0.05, from: 0) }, x = try listen([first]), y = try listen([second]), outside = [x.levels(1000)[0], y.levels(3000)[0]]
+                    print("MEASURED not heard after \(ms) ms on \(route) \(frames): in SawTone \(inside) dB, the players themselves \(outside) dBFS, checks \(engine.currentInfo().checks), losses \(engine.currentInfo().losses)")
+                    XCTAssertFalse(outside.allSatisfy { $0 > -30 }, "\(route) \(frames): an app that plays is not heard after \(ms) ms"); x.stop(); y.stop()
+                }
+                times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
             }
             let after = engine.currentInfo(); st_kernel_set_analyzer_enabled(engine.kernel, false); engine.stopNow()
             print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400, 200 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms: \(pulsing) with pulsing sound, \(starting) while apps start and stop; pulsing sound: \(listens) checks in 8 s, engine CPU \(String(format: "%.1f", cpu)) %")
@@ -261,37 +269,6 @@ final class SystemAudioTests: XCTestCase {
         }
         st_kernel_set_analyzer_enabled(kernel, false)
     }
-    // PROBE-BEGIN
-    func testP_AfterAStall() throws {
-        executionTimeAllowance = 590
-        func spots(_ x: ArraySlice<Float>) -> [Int] { var f: [Int] = []; for i in (x.startIndex + 2)..<x.endIndex where abs(x[i] - 2 * x[i - 1] + x[i - 2]) > 0.004 { if let l = f.last, i - l < 8 { continue }; f.append(i) }; return f }
-        func sign(_ x: ArraySlice<Float>) -> Character { let peak = x.reduce(0) { max($0, abs($1)) }; if peak < 0.001 { return "_" }; let n = spots(x).count; return n == 0 ? (peak < 0.08 ? "-" : ".") : (n > 9 ? "X" : Character("\(n)")) }
-        func picture(_ x: [Float]) -> String { String(stride(from: 0, to: x.count - 6000, by: 12000).map { sign(x[$0..<min(x.count, $0 + 12000)]) }) }
-        let a = try play(tone(440, 0.1, seconds: 580)); apply(); let kernel = engine.kernel; st_kernel_set_analyzer_enabled(kernel, true)
-        for (route, frames) in [(CaptureRoute.mix, 512), (.stream, 128), (.split, 128)] {
-            startActive(.init(bufferFrames: frames, route: route))
-            for ms in route == .mix ? [0.0, 20, 60, 150, 300, 60, 150, 300, 300, 300] : [0.0, 20, 60, 150, 300] {
-                let both = try listen([a, own()]), alone = try listen([own()]), before = engine.stats(), known = engine.missingSound().count, info = engine.currentInfo()
-                var shape: [Float]?; var pre: [Character] = [], post: [Character] = []; let done = DispatchSemaphore(value: 0)
-                Thread.detachNewThread {
-                    for _ in 0..<28 { Thread.sleep(forTimeInterval: 0.25); for side in [false, true] { var l = [Float](repeating: 0, count: 8000), r = l; let ok = st_kernel_copy_analyzer(kernel, side, &l, &r, 8000); let c = ok ? sign(l[...]) : "?"; if !side, c == "X", shape == nil { shape = l }; if side { post.append(c) } else { pre.append(c) } } }
-                    done.signal()
-                }
-                Thread.detachNewThread { Thread.sleep(forTimeInterval: 1); if ms > 0 { self.stall(ms) } }
-                var late: Listener?; let late2 = DispatchSemaphore(value: 0), mine = try own()
-                Thread.detachNewThread { Thread.sleep(forTimeInterval: 3.5); late = try? Listener([mine]); late2.signal() }
-                let r = Listener.record([both, alone], 7); done.wait(); late2.wait(); let l = late?.record(1.5) ?? [[]], after = engine.stats()
-                print("MEASURED stall \(route.rawValue) \(frames), \(Int(ms)) ms: gaps \(after.discontinuities - before.discontinuities), overruns \(after.overruns - before.overruns), builds \(engine.currentInfo().builds - info.builds), lost: \(engine.missingSound().dropFirst(known).map(\.text))")
-                print("MEASURED   player    \(picture(r[0][0]))"); print("MEASURED   engine in \(String(pre))"); print("MEASURED   engine out\(String(post))"); print("MEASURED   listener1 \(picture(r[0][1]))"); print("MEASURED   listener2 \(picture(r[1][0]))"); print("MEASURED   new one   \(picture(l[0]))   (after 7 s)")
-                if let x = shape { var runs: [String] = [], n = 0; for i in 1..<x.count { if x[i] == 0 { n += 1; continue }; if n >= 4 { let from = max(0, i - n - 1), left = String(format: "%.3f", x[from]), right = String(format: "%.3f", x[i]); runs.append("\(n)@\(i - n) (\(left)|\(right))") }; n = 0 }; print("MEASURED   zeros in the engine's input, 8000 frames: \(runs.prefix(12).joined(separator: ", "))") }
-                let own = r[0][1], s = spots(own[...]); if !s.isEmpty { print("MEASURED   spots \(s.count): \(s.prefix(14).map { "\($0)" }.joined(separator: " ")); steps at the end \(zip(s.suffix(13), s.suffix(12)).map { "\($1 - $0)" }.joined(separator: " "))") }
-                both.stop(); alone.stop(); late?.stop()
-            }
-            engine.stopNow()
-        }
-        st_kernel_set_analyzer_enabled(kernel, false)
-    }
-    // PROBE-END
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
     /// and 64 frames are only reported: such a machine cannot keep that up.
     func testH_DirectRouteOverTime() throws {

@@ -209,17 +209,17 @@ final class ModelTests: XCTestCase {
     }
     /// Plays `power(t)` through the guard's two decisions, as the engine does. `share` of it reaches the engine until the
     /// repair that works, the first one unless `repairs` says otherwise. The new tap hears everything, `late` seconds later. Returns when something was found missing.
-    private func alarms(_ seconds: Double, late: Double = 0.06, repairs: Int = 1, share: (Double) -> Double = { _ in 1 }, holes: (Double) -> Bool = { _ in false }, everywhere: Bool = false, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
+    private func alarms(_ seconds: Double, late: Double = 0.06, repairs: Int = 1, share: (Double) -> Double = { _ in 1 }, holes: (Double) -> Bool = { _ in false }, everywhere: Bool = false, badReferences: Int = 0, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
         var mine: UInt32 = 0, theirs: UInt32 = 0, torn = false // about 100 holes a second, in the new tap only if `everywhere`
         var watch = SoundWatch(), check: SoundCheck?, heard = 0.0, reference = 0.0, began = 0.0, found: [Double] = [], checks = 0
         for step in 0..<Int(seconds * 1000) {
             let t = Double(step) / 1000; heard += power(t) * (found.count < repairs ? share(t) : 1) / 1000
-            if check != nil, t - began > 0.05 + late { reference += power(t - late) / 1000 }
+            if check != nil, t - began > 0.05 + late { let damaged = checks <= badReferences; reference += power(t - late) * (damaged ? 0.4 : 1) / 1000; if damaged, step % 10 == 0 { theirs += 1 } }
             if step % 10 == 0, holes(t) { if found.count < repairs || everywhere { mine += 1 }; if everywhere, check != nil, t - began > 0.05 + late { theirs += 1 } }
             guard step % 100 == 0 else { continue }
             if var c = check {
                 _ = watch.add(time: t, heard: heard, holes: mine, checking: true); let v = c.add(time: t, heard: heard, reference: reference, holes: mine, referenceHoles: theirs); check = v == nil ? c : nil
-                if let v { watch.checked(time: t, wasMissing: v == .missing, torn: torn); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
+                if let v { watch.checked(time: t, verdict: v, torn: torn); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
             } else if let reason = watch.add(time: t, heard: heard, holes: mine) { watch.checkStarts(time: t); check = SoundCheck(); torn = reason == .torn; reference = 0; theirs = 0; began = t; checks += 1 }
         }
         return (found, checks)
@@ -267,6 +267,9 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(alarms(60, repairs: 2, holes: { $0 > 20 }) { _ in 0.0025 }.found.count, 2, "a repair that does not help is followed by another")
         let own = alarms(120, holes: { _ in true }, everywhere: true) { _ in 0.0025 }; XCTAssertEqual(own.found, [], "the sound itself has holes"); XCTAssertLessThan(own.checks, 15, "and is not checked all the time")
         XCTAssertEqual(alarms(60, holes: { $0 > 20 && $0 < 20.03 }) { _ in 0.0025 }.found, [], "a single dropout"); XCTAssertEqual(alarms(60, holes: { $0 > 20 && $0 < 20.3 }) { _ in 0.0025 }.found, [], "over before a repair could help")
+        // The new tap itself is damaged, once or three times: SawTone must not take that for an answer.
+        for bad in [1, 3] { let r = alarms(60, share: { $0 > 20 ? 0.5 : 1 }, badReferences: bad) { _ in 0.0025 }.found; XCTAssertEqual(r.count, 1, "\(bad) damaged references"); XCTAssertLessThan(try XCTUnwrap(r.first), 23 + Double(bad) * 4, "\(bad) damaged references") }
+        XCTAssertLessThan(alarms(120, badReferences: 1000) { _ in 0.0025 }.checks, 30, "no endless checking")
         // The same on real buffers: a tone, and pieces cut out of it or faded out.
         func count(_ frames: Int, _ cut: (Int) -> Float) -> UInt32 {
             let m: OpaquePointer = st_meter_create(0); defer { st_meter_destroy(m) }

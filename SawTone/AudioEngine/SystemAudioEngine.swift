@@ -438,13 +438,13 @@ final class SystemAudioEngine: @unchecked Sendable {
             _ = watch.add(time: time, heard: heard, holes: holes, checking: true)
             let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy, holes: holes, referenceHoles: now.reference.holes); check = now
             guard let verdict else { return }
-            check = nil; watch.checked(time: time, wasMissing: verdict == .missing, torn: now.torn)
+            check = nil; watch.checked(time: time, verdict: verdict, torn: now.torn)
             if verdict == .missing { fetchBack(now.verdict) }
             return
         }
         guard let reason = watch.add(time: time, heard: heard, holes: holes) else { return }
         watch.checkStarts(time: time)
-        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, wasMissing: false, torn: reason == .torn); return }
+        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, verdict: .fine, torn: reason == .torn); return }
         check = (new, SoundCheck(), reason == .torn); info.checks += 1
     }
     /// First the gentle way. If that did not bring the sound back, new taps, then the safest route. If nothing helps, the

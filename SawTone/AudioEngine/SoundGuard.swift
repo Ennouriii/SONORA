@@ -28,6 +28,8 @@ struct SoundWatch {
     private var repaired: (time: Double, heard: Double, holes: UInt32)?
     /// Sound can have holes of its own, so checks that find nothing wrong with them become rare.
     private var tornWait = 0.3
+    /// What the current check was about, and how many in a row had a useless reference.
+    private var asked: Double?, unclear = 0
     /// Whether the last repair brought the sound back.
     private(set) var repairWorked = false
 
@@ -55,15 +57,20 @@ struct SoundWatch {
         if now < 1e-12 { return (fell != nil && since > 2) || since > silentWait ? .silence : nil }
         silentWait = 10
         if fell != nil, since > (eager ? 2 : 5) { return .drop }
-        return now > Self.floor && since > 30 ? .routine : nil
+        return now > Self.floor && since > (unclear > 0 ? 2 : 30) ? .routine : nil
     }
-    mutating func checkStarts(time: Double) { began = time; fell = nil }
-    mutating func checked(time: Double, wasMissing: Bool, torn: Bool = false) { lastCheck = time; tornWait = torn && !wasMissing ? min(tornWait * 3, 60) : 0.3; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
+    mutating func checkStarts(time: Double) { began = time; asked = fell; fell = nil }
+    /// The new tap can be the damaged one. Then the question is still open, and is asked again up to three times.
+    mutating func checked(time: Double, verdict: SoundCheck.Verdict, torn: Bool = false) {
+        let wasMissing = verdict == .missing; unclear = verdict == .unclear && unclear < 3 ? unclear + 1 : 0
+        if unclear > 0 { fell = fell ?? asked; eager = true; lastCheck = time; return }
+        lastCheck = time; tornWait = torn && !wasMissing ? min(tornWait * 3, 60) : 0.3; eager = wasMissing; silentWait = min(silentWait * 2, 60)
+    }
 }
 
 /// The verdict of one check. `reference` is what the new tap has received since the check began.
 struct SoundCheck {
-    enum Verdict { case fine, missing }
+    enum Verdict { case fine, missing, unclear }
     private typealias Sample = (time: Double, heard: Double, reference: Double, holes: UInt32, referenceHoles: UInt32)
     private var samples: [Sample] = []
     private var from: Double?
@@ -92,7 +99,9 @@ struct SoundCheck {
         guard length >= 0.3 else { return nil }
         if loud, heard - begin.heard < 1e-12 { got = 0; return .missing }
         guard length >= 1.2 else { return nil }
-        if !loud || got >= 1.08 * wanted { return .fine }
+        if !loud { return .fine }
+        // The engine cannot receive more than there is. A new tap that has holes, or far too little, is no reference.
+        if got >= 1.08 * wanted { return got >= 1.5 * wanted || (theirs >= 4 && mine * 4 <= theirs) ? .unclear : .fine }
         suspicious = got < 0.9 * wanted ? suspicious + 1 : 0
         // A gap that is already over cannot be repaired any more. Only sound that is still missing counts.
         if suspicious >= 2, let r = last(time - 0.4), heard - r.heard >= 0.9 * (reference - r.reference) { suspicious = 1 }
@@ -107,7 +116,7 @@ struct MissingSound: Equatable, Sendable {
     var action = ""
     var text: String {
         let share = wanted > 0 ? got / wanted * 100 : 0
-        return "\(time.formatted(date: .omitted, time: .standard)) \(route.rawValue) \(frames): received \(got == 0 ? "nothing" : "\(Int(share)) %")\(torn ? " with holes" : "") for \(String(format: "%.1f", length)) s; \(action)"
+        return "\(time.formatted(date: .omitted, time: .standard)) \(route.rawValue) \(frames): received \(torn ? "every buffer with a piece missing" : "\(got == 0 ? "nothing" : "\(Int(share)) %") for \(String(format: "%.1f", length)) s"); \(action)"
     }
 }
 

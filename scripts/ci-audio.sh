@@ -21,7 +21,7 @@ sudo killall tccd coreaudiod || true; sleep 3
 DMG=$(ls build/SawTone-*.dmg 2>/dev/null | head -1 || true)
 if [[ -n "$DMG" ]]; then M=$(mktemp -d); hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$M" >/dev/null; ditto "$M/SawTone.app" /Applications/SawTone.app; hdiutil detach "$M" >/dev/null; echo "ci-audio: installed the app from $DMG"; fi
 T=(); for t in ${ONLY:-all}; do [[ $t == all ]] && T+=(-only-testing:SawToneTests/SystemAudioTests) || T+=("-only-testing:SawToneTests/SystemAudioTests/$t"); done
-TEST_RUNNER_SAWTONE_APP=/Applications/SawTone.app TEST_RUNNER_SAWTONE_E2E=1 xcodebuild test-without-building -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd "${T[@]}" \
+TEST_RUNNER_SAWTONE_APP=/Applications/SawTone.app TEST_RUNNER_SAWTONE_E2E=1 xcodebuild test-without-building -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd "${T[@]}" ${AGAIN:-} \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 600 || R=$?
 cp /tmp/window-sample.txt build/ci/window-sample.txt 2>/dev/null || true
 exit ${R:-0}

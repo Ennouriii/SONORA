@@ -6,7 +6,7 @@ permissions: { contents: write, checks: write }
 jobs:
   stall:
     name: Stall ${{ matrix.n }} on ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { n: [1, 2], os: [macos-26], include: [{ n: 3, os: macos-15 }] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3], os: [macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env: { GH_TOKEN: '${{ github.token }}', OUT: '${{ github.workspace }}/build/ci', REPORT: 'Stall result ${{ matrix.n }}' }
@@ -15,7 +15,7 @@ jobs:
       - run: |
           set -o pipefail; mkdir -p "$OUT";
           xcodebuild build-for-testing -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\\*\\*" | sort -u
-          ONLY="testJ_SoundIsWholeAgainAfterAStall testP_AfterAStall testI_AppThatStuttersIsNotLost testF_ShortRoutes" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed"
+          ONLY="testJ_SoundIsWholeAgainAfterAStall testI_AppThatStuttersIsNotLost testF_ShortRoutes" AGAIN="-test-iterations 3" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed"
       - if: always()
         run: scripts/ci-report.sh "$OUT"
 # 2
