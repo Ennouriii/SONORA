@@ -134,27 +134,30 @@ final class ModelTests: XCTestCase {
             XCTAssertEqual(Set(r.delays).count, 1, "\(capture)/\(play): \(r.delays)"); XCTAssertEqual(r.damaged, 0, "\(capture)/\(play)"); XCTAssertGreaterThan(r.compared, 500)
         }
     }
-    /// Feeds energies in steps of 0.1 s. `levels` gives the power that was heard and the power of the reference at a time.
-    private func alarms(_ seconds: Double, late: Double = 0.06, _ power: (Double) -> (heard: Double, reference: Double)) -> [Double] {
-        var d = LossDetector(), heard = 0.0, reference = 0.0, found: [Double] = []
+    /// Plays `power(t)` through the guard's two decisions, as the engine does. `share` of it reaches the engine until the
+    /// first repair. The new tap hears everything, `late` seconds later. Returns when something was found missing.
+    private func alarms(_ seconds: Double, late: Double = 0.06, share: (Double) -> Double = { _ in 1 }, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
+        var watch = SoundWatch(), check: SoundCheck?, heard = 0.0, reference = 0.0, began = 0.0, found: [Double] = [], checks = 0
         for step in 0..<Int(seconds * 1000) {
-            let t = Double(step) / 1000; heard += power(t).heard / 1000; reference += t < late ? 0 : power(t - late).reference / 1000
-            if step % 100 == 0, d.add(time: t, heard: heard, reference: reference) == .soundIsMissing { found.append(t); d.reset() }
+            let t = Double(step) / 1000; heard += power(t) * (found.isEmpty ? share(t) : 1) / 1000
+            if check != nil, t - began > 0.05 + late { reference += power(t - late) / 1000 }
+            guard step % 100 == 0 else { continue }
+            if var c = check {
+                let v = c.add(time: t, heard: heard, reference: reference); check = v == nil ? c : nil
+                if let v { watch.checked(time: t, wasMissing: v == .missing); if v == .missing { found.append(t) } }
+            } else if watch.add(time: t, heard: heard) != nil { check = SoundCheck(); reference = 0; began = t; checks += 1 }
         }
-        return found
+        return (found, checks)
     }
     func testMissingSoundIsNoticed() throws {
-        XCTAssertEqual(alarms(20) { _ in (0.01, 0.01) }, [], "steady sound")
-        for late in [0, 0.06, 0.1] { for length in [0.05, 0.13, 0.4, 0.7] { XCTAssertEqual(alarms(20, late: late) { t in let p = t.truncatingRemainder(dividingBy: 0.77) < length ? 0.02 : 0; return (p, p) }, [], "pulses of \(length) s, \(late) s late") } }
-        XCTAssertEqual(alarms(20) { t in t > 9 && t < 9.4 ? (0, 0) : (0.01, 0.01) }, [], "the app itself stutters")
-        XCTAssertEqual(alarms(20) { _ in (0, 1e-9) }, [], "too quiet to matter"); XCTAssertEqual(alarms(20) { _ in (0, 0) }, [])
-        let all = try XCTUnwrap(alarms(20) { t in (t > 9 ? 0 : 0.01, 0.01) }.first); XCTAssertEqual(all, 9.6, accuracy: 0.25, "everything goes missing")
-        let half = try XCTUnwrap(alarms(20) { t in (t > 9 ? 0.005 : 0.01, 0.01) }.first); XCTAssertEqual(half, 10.6, accuracy: 0.4, "one of two equal apps goes missing")
-        let quiet = try XCTUnwrap(alarms(20) { t in let loud = t < 12 ? 0.01 : 0; return (t > 9 ? loud : loud + 0.0001, loud + 0.0001) }.first); XCTAssertEqual(quiet, 12.7, accuracy: 0.35, "a quiet app is noticed as soon as the loud one pauses")
-        let part = try XCTUnwrap(alarms(20) { t in (t > 9 ? 0.0075 : 0.01, 0.01) }.first); XCTAssertEqual(part, 12, accuracy: 1.2, "a quarter of the sound is torn out")
-        var d = LossDetector(); var last = LossDetector.Finding.fine
-        for i in 0..<50 { last = d.add(time: Double(i) / 10, heard: Double(i), reference: 0) }; XCTAssertEqual(last, .referenceIsDeaf)
-        d = LossDetector(); for i in 0..<90 { last = d.add(time: Double(i) / 10, heard: 0, reference: 0) }; XCTAssertEqual(last, .fine); for i in 90..<110 { last = d.add(time: Double(i) / 10, heard: 0, reference: 0) }; XCTAssertEqual(last, .bothAreQuiet)
+        for late in [0.02, 0.06, 0.1] { for length in [0.05, 0.13, 0.4, 0.7] { let r = alarms(60, late: late) { $0.truncatingRemainder(dividingBy: 0.77) < length ? 0.02 : 0 }; XCTAssertEqual(r.found, [], "pulses of \(length) s, \(late) s late"); XCTAssertGreaterThan(r.checks, 1) } }
+        var seed: UInt64 = 7; let levels = (0..<1000).map { _ -> Double in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return pow(10, -4.5 + 3 * Double(seed >> 33) / Double(1 << 31)) }
+        XCTAssertEqual(alarms(100) { levels[Int($0 / 0.12)] }.found, [], "music with large jumps in level")
+        XCTAssertEqual(alarms(40) { $0 > 9 && $0 < 9.4 ? 0 : 0.01 }.found, [], "the app itself stutters"); XCTAssertEqual(alarms(40) { $0 > 9 ? 0 : 0.01 }.found, [], "the app stops"); XCTAssertEqual(alarms(40) { _ in 0 }.found, [])
+        for (share, limit) in [(0.0, 1.6), (0.5, 2.6), (0.7, 3), (0.8, 5.5)] {
+            let r = alarms(60, share: { $0 > 20 ? share : 1 }) { $0 > 20 && $0 < 20.2 ? 0 : 0.0025 }.found
+            XCTAssertEqual(r.count, 1, "\(share) of the sound is left"); XCTAssertLessThan(try XCTUnwrap(r.first), 20 + limit, "\(share) of the sound is left")
+        }
     }
     func testHeadphoneSearch() {
         let all = HeadphoneDatabase.bundled.profiles; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)

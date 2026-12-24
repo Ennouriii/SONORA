@@ -62,15 +62,15 @@ Apps cannot change the margin, only choose the route. If a short route cannot be
 
 ### Sound that goes missing
 
-On macOS 26 a tap can go deaf. It then delivers zeros, or only part of the sound, for one app or for all of them, while callbacks and timestamps look normal. [Others report it](https://developer.apple.com/forums/thread/825780) after some minutes of normal use. On the test machine, a stutter of 50 ms in one app was enough on the short routes, and small buffers on the standard route were affected as well. macOS 15 did not do this. Because the original is muted, such an app would simply be silent.
+On macOS 26 an app that stutters for a moment can lose its connection to every tap that exists at that time. On the test machine, 60 to 400 ms were enough, on every route. [Others report](https://developer.apple.com/forums/thread/825780) taps that fall silent after some minutes of normal use. Callbacks and timestamps look normal, and because the original is muted, nobody hears that app any more. macOS 15 did not do this.
 
-A guard therefore compares two amounts of energy ten times a second: what the engine receives, and what a second, unmuted tap of the same apps contains. That tap sits on a device of its own, so it delays nothing. If sound is missing, SONORA
+A tap made afterwards does hear the app. So when the received sound drops suddenly, and every 30 seconds as a routine, a guard opens a new, unmuted tap for one to four seconds and compares how much energy arrives there and at the engine. If sound is missing, SONORA
 
-1. switches the tap's muting off and on, which makes macOS connect the app again and costs a short click,
+1. switches the muting of its taps off and on, which makes macOS connect the app again and costs a short click,
 2. builds new taps if that did not help,
-3. changes to the standard route or a larger buffer if it still does not help, or if it happens more than three times in ten minutes.
+3. changes to the standard route or a larger buffer if it still does not help, or if it happens more than five times in ten minutes.
 
-The guard's own tap can go deaf too. It is renewed when it hears nothing although the engine does, and once a minute while both hear nothing although an app claims to play. Renewing it is inaudible. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
+A complete loss is noticed after about a second. If a quiet app goes missing under a loud one, it is noticed when the loud one pauses. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
 
 ## Drawing
 

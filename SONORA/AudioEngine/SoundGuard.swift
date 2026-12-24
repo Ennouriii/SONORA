@@ -1,67 +1,85 @@
-//  SoundGuard.swift — notices when the engine stops receiving an app that is still playing.
+//  SoundGuard.swift — notices when macOS stops delivering an app that is still playing.
 //
-//  On macOS 26 a tap can go deaf: it delivers zeros, or only part of the sound, for one app or for all of them, for
-//  minutes or for good (see also developer.apple.com/forums/thread/825780). Callbacks, timestamps and clocks all look
-//  normal, and because the original is muted, the app would be silent. A stutter of 50 ms in that app can be enough,
-//  most of all with the short routes and small buffers.
+//  On macOS 26 an app that stutters for a moment can lose its connection to every tap that exists at that time, and
+//  taps can also fall silent without a visible reason (developer.apple.com/forums/thread/825780). Callbacks, timestamps
+//  and clocks go on as usual, and because the original is muted, nobody would hear that app any more.
 //
-//  The guard listens through a second, unmuted tap on a device of its own and compares how much energy arrives on both
-//  ways. That tap can go deaf as well, but renewing it is inaudible. The guard never keeps or plays any sound.
+//  A tap made afterwards does hear it. So when the sound drops suddenly, and now and then as a routine, the guard opens
+//  a new, unmuted tap for a second or two and compares how much energy arrives there and at the engine. That is
+//  inaudible, and nothing is kept or played.
 import CoreAudio
 import Foundation
 
-/// The decision, free of Core Audio. Both inputs are energies that only ever grow, in full-scale seconds.
-struct LossDetector {
-    enum Finding: Equatable { case fine, soundIsMissing, referenceIsDeaf, bothAreQuiet }
-    private typealias Sample = (time: Double, heard: Double, reference: Double)
-    private var history: [Sample] = []
-    private var suspicious = 0
-    private var lastHeard = 0.0, lastReference = 0.0
+/// Decides when a check is worth it, from the energy the engine has received so far (in full-scale seconds).
+struct SoundWatch {
+    enum Reason { case silence, drop, routine }
+    static let floor = 1e-7                         // -70 dBFS: quieter than that, nobody can tell
+    private var history: [(time: Double, heard: Double)] = []
+    private var last: Double?
+    private var silentWait = 10.0, eager = false
 
-    mutating func reset() { history = []; suspicious = 0 }
-
-    /// A complete loss shows after about 0.7 s, the loss of one of two equally loud apps or of a fifth of the
-    /// sound within a few seconds, and a quiet app as soon as the louder ones pause.
-    mutating func add(time: Double, heard: Double, reference: Double) -> Finding {
-        if history.isEmpty { lastHeard = time; lastReference = time }
-        if let l = history.last { if heard - l.heard > 1e-9 { lastHeard = time }; if reference - l.reference > 1e-9 { lastReference = time } }
-        history.append((time, heard, reference))
-        while history.count > 2, history[1].time <= time - 4.35 { history.removeFirst() }
-        suspicious = isMissing(0.4, 0.7, time) || isMissing(2, 0.8, time) || isMissing(4, 0.9, time) ? suspicious + 1 : 0
-        if suspicious >= 2 { return .soundIsMissing }
-        if time - lastReference > 3 { return time - lastHeard < 1 ? .referenceIsDeaf : time - lastHeard > 10 ? .bothAreQuiet : .fine }
-        return .fine
+    mutating func reset() { self = SoundWatch() }
+    /// Ten times a second.
+    mutating func add(time: Double, heard: Double) -> Reason? {
+        history.append((time, heard)); if history.count > 14 { history.removeFirst() }
+        let since = time - (last ?? time); if last == nil { last = time }
+        guard history.count == 14 else { return nil }
+        let a = history[0], b = history[10], c = history[13]
+        let before = (b.heard - a.heard) / (b.time - a.time), now = (c.heard - b.heard) / (c.time - b.time)
+        if now < 1e-12 { return (before > Self.floor && since > 2) || since > silentWait ? .silence : nil }
+        silentWait = 10
+        if before > Self.floor, now < 0.8 * before, since > (eager ? 2 : 10) { return .drop }
+        return now > Self.floor && since > 30 ? .routine : nil
     }
-    /// Compares `seconds` of the reference, ending 0.1 s ago, with what was heard from 0.2 s before that until now. This
-    /// covers the different delays of the two ways, so sound that starts, stops or pulses is never taken for a loss.
-    private func isMissing(_ seconds: Double, _ share: Double, _ now: Double) -> Bool {
-        func last(_ ago: Double) -> Sample? { history.last { $0.time <= now - ago + 0.05 } }
-        guard let first = last(seconds + 0.3), let from = last(seconds + 0.1), let to = last(0.1), let end = history.last else { return false }
-        let wanted = to.reference - from.reference
-        return wanted > 1e-7 * seconds && end.heard - first.heard < share * wanted  // below -70 dBFS nobody can tell
+    mutating func checked(time: Double, wasMissing: Bool) { history = []; last = time; eager = wasMissing; silentWait = min(silentWait * 2, 60) }
+}
+
+/// The verdict of one check. `reference` is what the new tap has received since the check began.
+struct SoundCheck {
+    enum Verdict { case fine, missing }
+    private typealias Sample = (time: Double, heard: Double, reference: Double)
+    private var samples: [Sample] = []
+    private var from: Double?
+    private var suspicious = 0
+
+    /// The engine gets 0.2 s more at the start and 0.1 s more at the end than the reference. That covers the different
+    /// delays of the two ways, so sound that starts, stops or pulses during a check is never taken for a loss.
+    mutating func add(time: Double, heard: Double, reference: Double) -> Verdict? {
+        samples.append((time, heard, reference))
+        let begin = samples[0]
+        guard let from else {
+            if reference > 0 { self.from = max(time + 0.05, begin.time + 0.3) } else if time - begin.time > 1.5 { return .fine }
+            return nil
+        }
+        func last(_ t: Double) -> Sample? { samples.last { $0.time <= t + 0.02 } }
+        guard let first = samples.first(where: { $0.time >= from - 0.02 }), let to = last(time - 0.1), let early = last(first.time - 0.3) else { return nil }
+        let length = to.time - first.time, wanted = to.reference - first.reference, got = heard - early.heard, loud = wanted > SoundWatch.floor * length
+        guard length >= 0.3 else { return nil }
+        if loud, heard - begin.heard < 1e-12 { return .missing }
+        guard length >= 1.2 else { return nil }
+        if !loud || got >= 1.08 * wanted { return .fine }
+        suspicious = got < 0.9 * wanted ? suspicious + 1 : 0
+        return suspicious >= 2 ? .missing : length >= 4 ? .fine : nil
     }
 }
 
-/// Measures the energy of everything the engine should be receiving.
+/// A new, unmuted tap on a device of its own that only measures energy.
 final class LevelReference {
     private let tap: ProcessTap, device: AggregateDevice, meter: OpaquePointer, rate: Double
     private var proc: AudioDeviceIOProcID?
 
-    init(_ target: ProcessTap.Target, output: OutputDevice? = nil, frames: Int = 2048) throws {
+    init(_ target: ProcessTap.Target) throws {
         tap = try ProcessTap(target, mute: .unmuted, name: "SONORA guard")
-        device = try AggregateDevice(output: output, taps: [tap], driftCompensation: output != nil)
-        device.setBufferFrames(frames)                // it is in no hurry, and fewer callbacks cost less
-        rate = max(device.sampleRate, 8000)
+        device = try AggregateDevice(output: nil, taps: [tap], driftCompensation: false)
+        device.setBufferFrames(512); rate = max(device.sampleRate, 8000)
         meter = sn_meter_create(Int32(device.hardwareInputStreams))
-        let status = AudioDeviceCreateIOProcID(device.id, sn_meter_proc, UnsafeMutableRawPointer(meter), &proc)
-        guard status == noErr, proc != nil else { throw SonoraError("The sound guard could not listen", status) }
+        var status = AudioDeviceCreateIOProcID(device.id, sn_meter_proc, UnsafeMutableRawPointer(meter), &proc)
+        if status == noErr { status = AudioDeviceStart(device.id, proc) }
+        guard status == noErr else { throw SonoraError("The sound guard could not listen", status) }
     }
     deinit {
         if let proc { AudioDeviceStop(device.id, proc); AudioDeviceDestroyIOProcID(device.id, proc) }
         sn_meter_destroy(meter)
     }
-    func start() -> OSStatus { AudioDeviceStart(device.id, proc) }
-    func stop() { AudioDeviceStop(device.id, proc) }
-    func update(_ target: ProcessTap.Target) -> Bool { tap.update(target: target) }
     var energy: Double { sn_meter_energy(meter) / rate }
 }

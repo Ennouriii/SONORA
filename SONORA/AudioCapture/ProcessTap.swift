@@ -46,7 +46,7 @@ final class ProcessTap {
     }
 
     /// Makes a tap that has lost an app pick it up again. Costs a short click, so only for a tap that is known to be deaf.
-    /// Handing macOS the unchanged description again has no effect.
+    /// Neither the unchanged description nor another new tap has this effect.
     func reconnect() -> Bool { let m = mute; return update(mute: m == .unmuted ? .mutedWhenTapped : .unmuted) && update(mute: m) }
 
     var format: AudioStreamBasicDescription? { AudioObject(id: id).get(kAudioTapPropertyFormat, default: AudioStreamBasicDescription()) }
