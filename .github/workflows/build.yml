@@ -85,7 +85,7 @@ jobs:
     name: Same DMG on macOS 26
     needs: build
     # Also when an audio test failed on macOS 15: both results are worth having.
-    if: "!cancelled() && needs.build.result != 'skipped'"
+    if: "!cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure')"
     runs-on: macos-26
     timeout-minutes: 45
     env:
