@@ -488,6 +488,7 @@ final class SystemAudioEngine: @unchecked Sendable {
             return !devices.isEmpty && !devices.contains(d.id)
         }
     }
+    func reconnectTaps() { queue.sync { [self] in ([globalTap].compactMap { $0 } + appTaps).forEach { _ = $0.reconnect() } } }   // EXPERIMENT
     /// Everything received so far. For the latency test.
     func receivedEnergy() -> Double { sn_io_energy(io) }
 

@@ -202,22 +202,43 @@ final class SystemAudioTests: XCTestCase {
             XCTAssertEqual(pulsing + starting, 0, "false alarms")
         }
     }
-    /// EXPERIMENT: do other taps go deaf in the same moment as the engine's?
+    /// EXPERIMENT: what reconnects an app without a click?
     func testX_Experiment() throws {
         executionTimeAllowance = 600; continueAfterFailure = true; SystemAudioEngine.noGuard = true; defer { SystemAudioEngine.noGuard = false }
-        let one = try tone(1000, 0.05, seconds: 100), two = try tone(3000, 0.05, seconds: 100), me = try own(), device = try XCTUnwrap(OutputDevice.systemDefault())
-        func references() throws -> [LevelReference] { let r = [try LevelReference(.everythingExcept([me])), try LevelReference(.everythingExcept([me]), frames: 512), try LevelReference(.everythingExcept([me]), output: device, frames: 512), try LevelReference(.everythingExcept([me]), output: device, frames: 2048)]; r.forEach { XCTAssertEqual($0.start(), noErr) }; return r }
-        for (route, frames) in [(CaptureRoute.stream, 128), (.mix, 128), (.mix, 512)] {
-            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier; apply(); startActive(.init(bufferFrames: frames, route: route)); var refs = try references(), rows: [String] = []; Thread.sleep(forTimeInterval: 1)
-            /// Share of the full power that arrives, in percent: engine, then each reference.
-            func shares() -> [Int] { let e0 = engine.receivedEnergy(), r0 = refs.map(\.energy), t = Date(); Thread.sleep(forTimeInterval: 0.6); let s = Date().timeIntervalSince(t) * 0.0025; return ([(engine.receivedEnergy() - e0) / 48000] + zip(refs, r0).map { $0.energy - $1 }).map { Int(($0 / s * 100).rounded()) } }
-            rows.append("before \(shares())")
-            for ms in [60, 200, 60, 200, 60, 200, 400, 60, 200, 400] {
-                kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 0.8); let s = shares(); var row = "\(ms): \(s.map(String.init).joined(separator: " "))"
-                if s.contains(where: { $0 < 90 }) { let fresh = try LevelReference(.everythingExcept([me])); XCTAssertEqual(fresh.start(), noErr); Thread.sleep(forTimeInterval: 0.3); refs.append(fresh); row += " fresh \(shares().last ?? 0)"; refs = []; engine.stopNow(); startActive(.init(bufferFrames: frames, route: route)); refs = try references(); Thread.sleep(forTimeInterval: 0.6) }
-                rows.append(row)
+        let one = try tone(1000, 0.05, seconds: 120), two = try tone(3000, 0.05, seconds: 120), me = try own()
+        final class Tape { var n = 0, clicks = 0, last = -10000, a: Float = 0, b: Float = 0 }
+        func share() -> Int { let e = engine.receivedEnergy(), t = Date(); Thread.sleep(forTimeInterval: 0.5); return Int(((engine.receivedEnergy() - e) / 48000 / (Date().timeIntervalSince(t) * 0.0025) * 100).rounded()) }
+        var keep: [ProcessTap] = [], keepRef: LevelReference?
+        func others(_ pid: pid_t) -> [AudioObjectID] { [AudioProcess.object(for: pid)].compactMap { $0 } }
+        let ways: [(String, () throws -> Void)] = [
+            ("new tap of everything", { keep = [try ProcessTap(.everythingExcept([me]), mute: .unmuted, name: "poke")] }),
+            ("its removal", { keep = [] }),
+            ("new tap of that app", { keep = [try ProcessTap(.only(others(self.players[0].processIdentifier)), mute: .unmuted, name: "poke")] }),
+            ("its removal", { keep = [] }),
+            ("new tap with I/O", { keepRef = try LevelReference(.everythingExcept([me])); _ = keepRef?.start() }),
+            ("its removal", { keepRef = nil }),
+            ("mute toggle", { self.engine.reconnectTaps() })
+        ]
+        for (route, frames) in [(CaptureRoute.mix, 512), (.stream, 128)] {
+            // Harm: the same steps while a pure tone plays undisturbed.
+            players.forEach { $0.terminate() }; players = []; try play(one); apply(); startActive(.init(bufferFrames: frames, route: route)); let tape = Tape(), ready = expectation(description: "insert")
+            engine.setInsert({ c, l, _, n in
+                let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(), turn = Float(1.9828897227)
+                for i in 0..<Int(n) { let x = l![i]; if abs(x - turn * t.a + t.b) > 0.002, t.n + i - t.last > 480 { t.clicks += 1; t.last = t.n + i }; t.b = t.a; t.a = x }
+                t.n += Int(n)
+            }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3); Thread.sleep(forTimeInterval: 1); var harm: [String] = [], ms: [String] = []
+            for (name, work) in [("nothing", {})] + ways { let c = tape.clicks; var spent = 0.0; for _ in 0..<5 { let t = Date(); try work(); spent += Date().timeIntervalSince(t); Thread.sleep(forTimeInterval: 0.25) }; harm.append("\(name) \(tape.clicks - c)"); ms.append(String(format: "%.1f", spent / 5 * 1000)) }
+            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3)
+            print("MEASURED \(route.rawValue) \(frames): clicks in 5 times each: \(harm.joined(separator: ", ")); ms each: \(ms.joined(separator: " "))")
+            // Use: which of them brings a lost app back?
+            try play(two); let pid = players[0].processIdentifier; Thread.sleep(forTimeInterval: 0.5); var rows: [String] = []
+            for round in 0..<14 {
+                kill(pid, SIGSTOP); usleep(round % 2 == 0 ? 200_000 : 400_000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 0.8); var s = share(); guard s < 90 else { rows.append("kept"); continue }
+                var row = "\(s)"; let first = [0, 2, 4][round % 3]
+                for k in [first, first + 1, (first + 2) % 6, (first + 3) % 6, 6] where s < 90 { try ways[k].1(); Thread.sleep(forTimeInterval: 0.4); s = share(); row += " > \(ways[k].0) \(s)" }
+                keep = []; keepRef = nil; rows.append(row); if s < 90 { engine.stopNow(); startActive(.init(bufferFrames: frames, route: route)) }
             }
-            engine.stopNow(); refs = []; print("MEASURED share heard on \(route.rawValue) \(frames) [engine, capture-only 2048, capture-only 512, with output 512, with output 2048]: \(rows.joined(separator: " | "))")
+            engine.stopNow(); print("MEASURED \(route.rawValue) \(frames), share heard after a stutter: \(rows.joined(separator: " | "))")
         }
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
