@@ -4,32 +4,39 @@ Each version is built and tested on GitHub-hosted Macs: macOS 15.8.3 and 26.7.3,
 
 ## Measured there
 
-A test sound is played by Apple's `afplay`. The test listens to the player and to SONORA at the same time and compares them. Figures are for 1.1.0 test build 1.
+A test sound is played by Apple's `afplay`. The test listens to the player and to SONORA at the same time and compares them. Figures are for 1.1.0 test build 2, unless noted.
 
 | | macOS 15.8 | macOS 26.7 |
 |---|---|---|
 | +12 dB and −18 dB at 1 kHz, on system audio | within 0.01 dB | within 0.01 dB |
 | All ten bands at ±6 and ±24 dB, 44.1 to 192 kHz (offline) | within 0.02 dB | same code |
-| 40 s run, interruptions caused by SONORA | 0 | 0 in two runs, 1 in a third |
+| 40 s run, interruptions caused by SONORA | 0 | 0 in most runs, 1 in some |
 | Standard route, 512 frames (default) | 65.5 ms scheduled, click heard after 78 ms | 65.5 ms scheduled, click heard after 68 ms |
 | Standard route, 128 frames | 49.5 ms scheduled, click heard after 54 ms | 49.5 ms scheduled, click heard after 51 ms |
-| CPU in the background | 0.5 to 0.6 % of one core, 65 MB | 0.8 to 1.2 %, 80 MB |
-| CPU with the main window open (14.9 % in 1.0.0) | 3.8 to 3.9 % | 1.5 to 3.1 % |
+| CPU in the background | 0.8 to 0.9 % of one core, 63 MB | 0.7 to 1.0 %, 81 MB |
+| CPU with the main window open (14.9 % in 1.0.0) | 2.5 to 3.5 % | 1.2 to 2.0 % |
 | Recovery when the audio callback stops | 2.1 s | 2.1 s |
 | Quitting | 0.05 s | 0.05 s |
 
 The delay is mostly a safety margin macOS sets for the device. On a real Mac it can differ.
 
-### Short routes on macOS 26 (after test build 1)
+### Short routes
 
-| | Added delay, exact to the frame |
-|---|---|
-| Direct, 256 frames | 12.8 ms, plus 1.5 ms for the limiter |
-| Direct, 128 frames | 7.4 ms, plus 1.5 ms for the limiter |
+| | macOS 15.8 | macOS 26.7 |
+|---|---|---|
+| Direct, 128 frames, limiter included | 54 ms | 8.9 ms |
+| Split, 256 frames, limiter included | 67 to 70 ms | 17 to 22 ms |
+| Split, 64 frames, limiter included | not clean | 7.3 to 8.8 ms, not always clean |
 
-Both ran without a fault in most runs of up to 25 seconds, not in all. At 64 frames this virtual Mac loses buffers regularly.
+These virtual Macs lose a buffer now and then on the short routes: 2 to 20 times in 25 seconds at 128 frames. The latency test therefore picks a different setup from run to run, and sometimes none. Only a measurement on a real Mac tells what is possible there. Until one is chosen, SONORA uses the standard route with 512 frames.
 
-**Open question.** In some runs of the direct route the recording of SONORA's output stayed different from the original, sometimes after a dropout, although the engine received intact sound. Whether that is audible or only affects the recording is not known. Until it is, the standard route stays the default.
+### Apps that stutter
+
+One of two playing apps is stopped for 50 to 400 ms, four times on each setup.
+
+- **macOS 15.8:** the app came back by itself every time, on all four setups.
+- **macOS 26.7:** macOS often stops delivering the app. In the last run SONORA had to fetch it back 5 of 8 times on the two short routes, and it was heard again after 2.2 to 7 seconds. The standard route was checked by the latency test only: 2 of 2 losses, back within 2 seconds.
+- **Reconnections without a clear reason:** once in that run, while apps were starting and stopping. A reconnection is a short click.
 
 ## What was tested
 
@@ -76,4 +83,6 @@ Both ran without a fault in most runs of up to 25 seconds, not in all. At 64 fra
 
 SHA-256 of `release/SONORA-1.0.0.dmg`: `be40f02203d4058224d46e1bef383e60ee74d803263306d36202a58364f1cfad`
 
-SHA-256 of `test-builds/SONORA-1.1.0-test1.dmg`: `0a296b11c7aa00d83fce4e6913838d46fd8b2b96e9f0e7dcf3eb7a7a6ba104ef`. Its *Measure Latency…* is not reliable on macOS 26: the listening part can lose the test sound. That is fixed in the source, which has not been packaged yet.
+SHA-256 of `test-builds/SONORA-1.1.0-test1.dmg`: `0a296b11c7aa00d83fce4e6913838d46fd8b2b96e9f0e7dcf3eb7a7a6ba104ef`. Its *Measure Latency…* is not reliable on macOS 26. Use test build 2.
+
+SHA-256 of `test-builds/SONORA-1.1.0-test2.dmg`: `79dde40e7883ca025ebbd04cf298bbd5044c31cd0f9532d62060aa039f678263`, built from `1b50d06`. Audio tests passed: 18 of 18 on macOS 15.8, 17 of 18 on macOS 26.7 (the reconnection above).

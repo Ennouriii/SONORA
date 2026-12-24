@@ -14,6 +14,8 @@
 
 **Crackling.** After using a measured setup, press *Use Standard* in Studio → Settings → Audio. Otherwise choose a larger buffer there, or switch on *Low CPU*. Check *Audio thread load* on the Dashboard. Plugins are the usual cause: bypass them one at a time.
 
+**An app goes quiet for a few seconds, then returns with a click.** macOS 26 sometimes stops passing an app to SONORA after that app stuttered. SONORA notices and reconnects it. Every time is listed at the end of `Latency Report.txt`. If it happens often, press *Use Standard* in Studio → Settings → Audio.
+
 **Distortion.** Lower *Global*, or press *Auto* next to it, which makes room for the boosted bands. Keep the limiter on.
 
 **A plugin crashes SONORA.** At the next start the plugin is skipped and SONORA tells you which one it was.
