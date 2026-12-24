@@ -61,7 +61,9 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var appTaps: [ProcessTap] = []
     private var device: AggregateDevice?
     private var procID: AudioDeviceIOProcID?
-    private var reference: LevelReference?      // for the routes that can lose an app
+    private var reference: LevelReference?
+    private var guardRenewed = Date.distantPast
+    private var strikes = 0
     private var detector = LossDetector()
     private var guardTimer: DispatchSourceTimer?
     private var guardPausedUntil = Date.distantPast
@@ -185,7 +187,7 @@ final class SystemAudioEngine: @unchecked Sendable {
         let hardware = AudioObject(id: output.id), route = usableRoute(output), setup = options.setup(for: output.uid)
         // A size that suited another route is not taken over to the standard one.
         let frames = route == setup.route ? max(min(setup.frames * info.relief, 1024), setup.frames) : max(setup.frames, 512), trusted = verified.contains(key(route, output))
-        let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix || Self.splitMix ? nil : output.uid
+        let mute: CATapMuteBehavior = trusted ? .mutedWhenTapped : .unmuted, tapped = route == .mix ? nil : output.uid
         do {
             let global = try ProcessTap(plan.globalTarget(own: own), mute: mute, name: "SONORA", deviceUID: tapped)
             let perApp = try plan.apps.map { try ProcessTap(.only($0.processes), mute: mute, name: "SONORA – \($0.key)", deviceUID: tapped) }
@@ -201,7 +203,8 @@ final class SystemAudioEngine: @unchecked Sendable {
             onPrepare?(rate)
             sn_io_configure(io, aggregate.layout(sources: [0] + plan.apps.map(\.source), preferred: hardware.preferredStereo, playing: route == .split ? hardware : nil), rate)
 
-            if Self.needsGuard(route, frames) { reference = try LevelReference(plan.guardTarget(own: own)) }
+            // The short routes must not run without the guard. The standard one is better than nothing.
+            do { reference = try LevelReference(plan.guardTarget(own: own)) } catch where route == .mix { reference = nil }
             globalTap = global; appTaps = perApp; device = aggregate
             if route != .split {
                 let proc = try register(aggregate.object, sn_io_proc)
@@ -240,7 +243,7 @@ final class SystemAudioEngine: @unchecked Sendable {
     /// Playback first, so that captured sound always has somewhere to go.
     private func startIO() -> OSStatus {
         if let player { let status = AudioDeviceStart(player.device.id, player.proc); guard status == noErr else { return status } }
-        if let reference { let status = reference.start(); guard status == noErr else { return status } }
+        if let reference { let status = reference.start(); guard status == noErr || info.route == .mix else { return status } }
         guard let device, let procID else { return kAudioHardwareNotRunningError }
         return AudioDeviceStart(device.id, procID)
     }
@@ -413,7 +416,6 @@ final class SystemAudioEngine: @unchecked Sendable {
             self.lastCallbacks = now
             if abs(sn_io_span(self.io) - self.shownSpan) > Float(self.info.sampleRate / 1000) { self.publishLatency() }
             self.easeIfUnstable()
-            if Self.noGuard { return }
             // Captured on its own, sound arrives only while an app plays.
             if self.stalledTicks >= 3, self.info.route == .split, !Self.anotherAppIsPlaying() { self.stalledTicks = 0 }
             if self.stalledTicks >= 3 { self.stalledTicks = 0; self.scheduleRestart("Audio stopped flowing", after: 0) }
@@ -435,35 +437,47 @@ final class SystemAudioEngine: @unchecked Sendable {
 
     // MARK: Sound that goes missing (see SoundGuard.swift)
 
-    nonisolated(unsafe) static var splitMix = false, noGuard = false     // EXPERIMENT
-    /// Only the standard route with its normal buffer has never lost an app.
-    private static func needsGuard(_ route: CaptureRoute, _ frames: Int) -> Bool { !noGuard && (route != .mix || frames < 512) }
-
     private func startGuard() {
-        detector.reset()
-        guard reference != nil else { return }
+        detector.reset(); guardRenewed = Date()
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(10))
+        t.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))
         t.setEventHandler { [weak self] in self?.checkForMissingSound() }
         t.resume(); guardTimer = t
     }
     private func checkForMissingSound() {
-        guard let reference, procID != nil, info.state == .active, !info.idle, Date() > guardPausedUntil else { detector.reset(); return }
-        guard detector.add(time: ProcessInfo.processInfo.systemUptime, heard: sn_io_energy(io) / info.sampleRate, reference: reference.energy), let d = info.device else { return }
-        detector.reset()
+        guard procID != nil, info.state == .active, !info.idle, Date() > guardPausedUntil else { detector.reset(); return }
+        guard let reference else { if Date().timeIntervalSince(guardRenewed) > 60 { renewReference() }; return }
+        switch detector.add(time: ProcessInfo.processInfo.systemUptime, heard: sn_io_energy(io) / info.sampleRate, reference: reference.energy) {
+        case .fine: break
+        case .soundIsMissing: detector.reset(); fetchBack()
+        case .referenceIsDeaf: if Date().timeIntervalSince(guardRenewed) > 10 { renewReference() }
+        // Usually true silence. But both taps can go deaf, so ask a new one while an app claims to play.
+        case .bothAreQuiet: if Date().timeIntervalSince(guardRenewed) > 60 { guardRenewed = Date(); if Self.anotherAppIsPlaying() { renewReference() } }
+        }
+    }
+    private func renewReference() {
+        guardRenewed = Date(); detector.reset(); reference = nil
+        guard let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)), new.start() == noErr else { return }
+        reference = new
+    }
+    /// First the gentle way, then new taps, then the safest route. If nothing helps, the guard itself is probably wrong.
+    private func fetchBack() {
+        guard let d = info.device else { return }
         // Such an app is in the reference but never in the output device's stream.
         if info.route != .mix, anAppPlaysElsewhere(than: d) { guardPausedUntil = Date().addingTimeInterval(5); return }
-        let now = Date(), again = losses.last.map { now.timeIntervalSince($0) < 4 } ?? false
+        let now = Date()
+        strikes = losses.last.map { now.timeIntervalSince($0) < 10 } ?? false ? strikes + 1 : 1
         losses.removeAll { now.timeIntervalSince($0) > 600 }; losses.append(now); info.losses += 1
+        let canBeSafer = info.route != .mix || info.bufferFrames < 512, often = losses.count > 3 && canBeSafer
+        Log.engine.error("sound went missing on route \(self.info.route.rawValue, privacy: .public), \(self.info.bufferFrames) frames, attempt \(self.strikes)")
         let taps = [globalTap].compactMap { $0 } + appTaps
-        if !again, losses.count <= 3, taps.allSatisfy({ $0.reconnect() }) {
-            Log.engine.error("an app went missing on route \(self.info.route.rawValue, privacy: .public); reconnected")
-            publish(); return
+        if strikes == 1, !often, taps.allSatisfy({ $0.reconnect() }) { publish(); return }
+        if strikes > (canBeSafer ? 3 : 2) { guardPausedUntil = now.addingTimeInterval(300); strikes = 0; losses = []; publish(); return }
+        if often || strikes == 3 {
+            losses = [now]
+            if info.route == .mix { info.relief *= 2 } else { reject(info.route, d, "The sound of an app went missing on it.") }
         }
-        losses = []
-        if info.route == .mix { info.relief *= 2; Log.engine.error("apps keep going missing at \(self.info.bufferFrames) frames; using a larger buffer") }
-        else { reject(info.route, d, "The sound of an app went missing on it.") }
-        scheduleRestart("Switching to a safer route", after: 0, quiet: true)
+        scheduleRestart("Fetching missing sound", after: 0, quiet: true)
     }
     private func anAppPlaysElsewhere(than d: OutputDevice) -> Bool {
         AudioProcess.all().contains { p in

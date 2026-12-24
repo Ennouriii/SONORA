@@ -205,8 +205,8 @@ final class LatencyTest: @unchecked Sendable {
         for ms in [60, 200] {
             kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT)
             let began = Date(); Thread.sleep(forTimeInterval: 0.1)
-            while power(0.2) < usual * 0.5 { if Date().timeIntervalSince(began) > 4 { r.problem = "lost the test sound after a stutter of the player"; return } }
-            slowest = max(slowest, Date().timeIntervalSince(began) - 0.3)
+            while power(0.4) < usual * 0.85 { if Date().timeIntervalSince(began) > 8 { r.problem = "lost the test sound after a stutter of the player"; return } }
+            slowest = max(slowest, Date().timeIntervalSince(began) - 0.5)
             Thread.sleep(forTimeInterval: 1)
         }
         let after = engine.currentInfo(), lost = after.losses - before.losses

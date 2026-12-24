@@ -138,7 +138,7 @@ jobs:
     if: "contains(github.event.head_commit.message, '[probe]')"
     strategy:
       fail-fast: false
-      matrix: { os: [macos-26] }
+      matrix: { os: [macos-26, macos-15] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -160,7 +160,7 @@ jobs:
         timeout-minutes: 12
         run: |
           set -o pipefail
-          ONLY="testX_Experiment" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
+          ONLY="testI_AppThatStuttersIsNotLost testH_DirectRouteOverTime testF_ShortRoutes testG_LatencyTest" scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|ci-audio"
 
       - name: The app itself
         timeout-minutes: 8

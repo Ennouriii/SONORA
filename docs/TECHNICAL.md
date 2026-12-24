@@ -58,7 +58,19 @@ macOS schedules one buffer and one safety margin in each direction. The limiter 
 
 Apps cannot change the margin, only choose the route. If a short route cannot be used, SONORA takes the standard one and says why in Settings. After repeated dropouts it doubles the buffer.
 
-**Measure Latency…** tries ten combinations. `afplay` plays soft noise, SONORA processes it, and a second tap device records the player and SONORA together. Shifting one recording onto the other gives the added delay, exact to the frame, and shows every damaged piece. The fastest clean setup has to stay clean for 12 seconds. It is stored for that output device only. The full table is saved as `Latency Report.txt` in SONORA's data folder.
+**Measure Latency…** tries ten combinations. `afplay` plays soft noise, SONORA processes it, and further taps record the player and SONORA together. Shifting one recording onto the other gives the added delay and shows every damaged piece. This is done twice at once: the device's own stream is exact to the frame but can go deaf when something stutters, and the mix is reliable but its timing is not. One clean recording proves that the output was clean. The fastest clean setup has to stay clean for 12 seconds, and then keep or regain the sound after the player was held up on purpose. It is stored for that output device only. The full table is saved as `Latency Report.txt` in SONORA's data folder.
+
+### Sound that goes missing
+
+On macOS 26 a tap can go deaf. It then delivers zeros, or only part of the sound, for one app or for all of them, while callbacks and timestamps look normal. [Others report it](https://developer.apple.com/forums/thread/825780) after some minutes of normal use. On the test machine, a stutter of 50 ms in one app was enough on the short routes, and small buffers on the standard route were affected as well. macOS 15 did not do this. Because the original is muted, such an app would simply be silent.
+
+A guard therefore compares two amounts of energy ten times a second: what the engine receives, and what a second, unmuted tap of the same apps contains. That tap sits on a device of its own, so it delays nothing. If sound is missing, SONORA
+
+1. switches the tap's muting off and on, which makes macOS connect the app again and costs a short click,
+2. builds new taps if that did not help,
+3. changes to the standard route or a larger buffer if it still does not help, or if it happens more than three times in ten minutes.
+
+The guard's own tap can go deaf too. It is renewed when it hears nothing although the engine does, and once a minute while both hear nothing although an app claims to play. Renewing it is inaudible. On the short routes the guard stands back while an app plays on another output device, because it cannot tell the two cases apart.
 
 ## Drawing
 

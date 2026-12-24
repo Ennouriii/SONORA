@@ -9,7 +9,6 @@ final class AggregateDevice {
     /// Streams contributed by the hardware itself (e.g. the microphone of a USB headset).
     private(set) var hardwareInputStreams = 0
 
-    nonisolated(unsafe) static var extraTapFrames = 0       // EXPERIMENT
     /// Without an output device, the aggregate only captures.
     init(output: OutputDevice?, taps: [ProcessTap], driftCompensation: Bool = true) throws {
         var description: [String: Any] = [
@@ -19,7 +18,6 @@ final class AggregateDevice {
             kAudioAggregateDeviceTapAutoStartKey: true,
             kAudioAggregateDeviceTapListKey: taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: driftCompensation] as [String: Any] }
         ]
-        if Self.extraTapFrames > 0 { description[kAudioAggregateDeviceTapListKey] = taps.map { [kAudioSubTapUIDKey: $0.uuid.uuidString, kAudioSubTapDriftCompensationKey: driftCompensation, kAudioSubTapExtraInputLatencyKey: Self.extraTapFrames] as [String: Any] } }
         if let output {
             // Aggregates cannot nest: use the members of a user-made aggregate or multi-output device directly.
             let members = output.isAggregate ? (AudioObject(id: output.id).getSubDevices() ?? [output.uid]) : [output.uid]

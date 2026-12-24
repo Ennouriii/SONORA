@@ -183,48 +183,23 @@ final class SystemAudioTests: XCTestCase {
     /// On macOS 26 a short route can lose an app for good after that app stuttered. The guard has to get it back, and it
     /// must not react to sound that merely starts and stops. See SoundGuard.swift.
     func testI_AppThatStuttersIsNotLost() throws {
-        executionTimeAllowance = 300; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
+        executionTimeAllowance = 400; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
         let one = try tone(1000, 0.05, seconds: 60), two = try tone(3000, 0.05, seconds: 60), pulses = try file("pulses.wav", seconds: 60) { i in (i / 4800) % 7 < 2 ? 0.1 * Float(sin(2 * .pi * 500 * Double(i) / 48000)) : 0 }
         for (route, frames) in [(CaptureRoute.stream, 128), (.split, 128), (.mix, 128), (.mix, 512)] {
-            players.forEach { $0.terminate() }; players = []; try play(pulses); apply(); startActive(.init(bufferFrames: frames, route: route)); Thread.sleep(forTimeInterval: 8); let falseAlarms = engine.currentInfo().losses
+            players.forEach { $0.terminate() }; players = []; try play(pulses); apply(); startActive(.init(bufferFrames: frames, route: route)); Thread.sleep(forTimeInterval: 8); let pulsing = engine.currentInfo().losses
+            let short = try tone(800, 0.05, seconds: 1.3); for _ in 0..<4 { try play(short); Thread.sleep(forTimeInterval: 1) }; let starting = engine.currentInfo().losses - pulsing
             players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier, tape = Tape(), ready = expectation(description: "insert")
             engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
             /// Both tones over the last 0.25 s.
-            func heard() -> Bool { let n = tape.n, x = (12000..<Tape.size).map { tape.data[(n + $0) % Tape.size] }; return [1000.0, 3000].allSatisfy { level(x, $0, rate: 48000, reference: 0.05, from: 0) > -3 } }
+            func heard() -> Bool { let n = tape.n, x = (12000..<Tape.size).map { tape.data[(n + $0) % Tape.size] }; return [1000.0, 3000].allSatisfy { abs(level(x, $0, rate: 48000, reference: 0.05, from: 0)) < 1 } }
             Thread.sleep(forTimeInterval: 1); let before = engine.currentInfo(); var times: [String] = []
             for ms in [50, 200, 400] {
                 kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); let began = Date(); Thread.sleep(forTimeInterval: 0.3)
-                wait("\(route) \(frames): both apps are heard after \(ms) ms", 6) { heard() }; times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
+                wait("\(route) \(frames): both apps are heard after \(ms) ms", 20) { heard() }; times.append(String(format: "%.1f", Date().timeIntervalSince(began))); Thread.sleep(forTimeInterval: 1.2)
             }
             let after = engine.currentInfo(), gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); engine.stopNow()
-            print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms with pulsing sound \(falseAlarms)")
-            XCTAssertEqual(falseAlarms, 0)
-        }
-    }
-    /// EXPERIMENT: which way of capturing survives an app that stutters, and what does it cost?
-    func testX_Experiment() throws {
-        executionTimeAllowance = 600; continueAfterFailure = true; final class Tape { static let size = 24000; let data = UnsafeMutablePointer<Float>.allocate(capacity: Tape.size); var n = 0 }
-        let one = try tone(1000, 0.05, seconds: 60), two = try tone(3000, 0.05, seconds: 60), hiss = FileManager.default.temporaryDirectory.appendingPathComponent("hiss.wav"); try LatencyTest.noise(seconds: 30, rate: 48000).write(to: hiss)
-        struct Setup { var route: CaptureRoute, frames: Int, extra = 0, mix = false }
-        SystemAudioEngine.noGuard = true; defer { SystemAudioEngine.noGuard = false; SystemAudioEngine.splitMix = false; AggregateDevice.extraTapFrames = 0 }
-        for s in [Setup(route: .split, frames: 128, mix: true), .init(route: .split, frames: 256, mix: true), .init(route: .split, frames: 512, mix: true), .init(route: .mix, frames: 128), .init(route: .mix, frames: 256), .init(route: .stream, frames: 128), .init(route: .stream, frames: 128, extra: 512), .init(route: .stream, frames: 128, extra: 1536), .init(route: .stream, frames: 256, extra: 512), .init(route: .split, frames: 256, extra: 512)] {
-            SystemAudioEngine.splitMix = s.mix; let name = "\(s.route.rawValue) \(s.frames)\(s.mix ? " from the mix" : "")\(s.extra > 0 ? " extra \(s.extra)" : "")"
-            players.forEach { $0.terminate() }; players = []; let h = try play(hiss); apply(); AggregateDevice.extraTapFrames = s.extra; startActive(.init(bufferFrames: s.frames, route: s.route)); AggregateDevice.extraTapFrames = 0
-            let ears = [try Listener(groups: [[h], [own()]], bound: true), try Listener(groups: [[h], [own()]])]; listeners += ears; Thread.sleep(forTimeInterval: 0.7); let g0 = engine.stats()
-            let r = Listener.record(ears, 4).map { DelayAnalysis.compare(original: $0[0], played: $0[1], limit: 12000) }, g1 = engine.stats(); ears.forEach { $0.stop() }
-            func delay(_ o: DelayAnalysis.Outcome) -> String { o.delays.isEmpty ? "-" : String(format: "%.1f ms, %d bad", Double(o.delays.sorted()[o.delays.count / 2]) / 48, o.damaged) }
-            let timing = "heard \(delay(r[0])) (stream) \(delay(r[1])) (mix), planned \(String(format: "%.1f", engine.currentInfo().addedMs)), jumps \(g1.discontinuities - g0.discontinuities), span \(Int(g1.spanMin))-\(Int(g1.spanMax))"
-            players.forEach { $0.terminate() }; players = []; try play(one); try play(two); let pid = players[0].processIdentifier, tape = Tape(), ready = expectation(description: "insert")
-            engine.setInsert({ c, l, _, n in let t = Unmanaged<Tape>.fromOpaque(c!).takeUnretainedValue(); for i in 0..<Int(n) { t.data[(t.n + i) % Tape.size] = l![i] }; t.n += Int(n) }, Unmanaged.passUnretained(tape).toOpaque()) { ready.fulfill() }; wait(for: [ready], timeout: 3)
-            func levels() -> [Double] { let n = tape.n, x = (0..<Tape.size).map { tape.data[(n + $0) % Tape.size] }; return [1000.0, 3000].map { level(x, $0, rate: 48000, reference: 0.05, from: 0) } }
-            Thread.sleep(forTimeInterval: 1); var states: [String] = [], g = engine.stats().discontinuities
-            for ms in [0, 60, 60, 60, 200, 200, 200, 400, 400] {
-                if ms > 0 { kill(pid, SIGSTOP); usleep(UInt32(ms) * 1000); kill(pid, SIGCONT); Thread.sleep(forTimeInterval: 1.3) }
-                let l = levels(), now = engine.stats().discontinuities; states.append(l.allSatisfy { abs($0) < 0.5 } ? "ok" : l.map { String(format: "%.0f", $0) }.joined(separator: "/") + (now > g ? " (\(now - g) jumps)" : ""))
-                if !l.allSatisfy({ abs($0) < 0.5 }) { engine.stopNow(); startActive(.init(bufferFrames: s.frames, route: s.route)); Thread.sleep(forTimeInterval: 0.7) }; g = engine.stats().discontinuities
-            }
-            let gone = expectation(description: "gone"); engine.setInsert(nil, nil) { gone.fulfill() }; wait(for: [gone], timeout: 3); let used = engine.currentInfo(); engine.stopNow()
-            print("MEASURED try \(name) (used \(used.route.rawValue) \(used.bufferFrames)): \(timing); before, 3 x 60, 3 x 200, 2 x 400 ms: \(states.joined(separator: ", "))")
+            print("MEASURED stutter on \(route.rawValue) \(frames): both apps back after \(times.joined(separator: ", ")) s (50, 200, 400 ms stutter); fetched back \(after.losses - before.losses) times, ends on \(after.route.rawValue) \(after.bufferFrames); false alarms: \(pulsing) with pulsing sound, \(starting) while apps start and stop")
+            XCTAssertEqual(pulsing + starting, 0, "false alarms")
         }
     }
     /// Longer than the latency test itself. A virtual Mac loses a buffer now and then, so this tolerates a few,
