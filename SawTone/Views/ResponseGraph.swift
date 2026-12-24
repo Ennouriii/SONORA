@@ -86,7 +86,7 @@ struct ResponseGraph: View {
         for db in stride(from: -18.0, through: 18, by: 6) {
             let yy = y(db, h)
             ctx.stroke(Path { $0.move(to: .init(x: 0, y: yy)); $0.addLine(to: .init(x: w, y: yy)) }, with: .color(db == 0 ? Theme.secondary.opacity(0.7) : Theme.stroke.opacity(0.5)), lineWidth: 1)
-            if h >= 60 || db.truncatingRemainder(dividingBy: 12) == 0 { ctx.draw(Text(db > 0 ? "+\(Int(db))" : "\(Int(db))").font(.system(size: 9).monospacedDigit()).foregroundStyle(db == 0 ? Theme.secondary : Theme.tertiary), at: .init(x: 14, y: yy - 6)) }
+            if h >= 100 || db.truncatingRemainder(dividingBy: 12) == 0 { ctx.draw(Text(db > 0 ? "+\(Int(db))" : "\(Int(db))").font(.system(size: 9).monospacedDigit()).foregroundStyle(db == 0 ? Theme.secondary : Theme.tertiary), at: .init(x: 14, y: yy - 6)) }
         }
     }
 }

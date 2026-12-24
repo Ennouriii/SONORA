@@ -17,11 +17,18 @@ final class UnboundWindow: NSWindow {
             let model = delegate.model
             if let rock = model.presets.first(where: { $0.factoryKey == "rock" }) { model.applyPreset(rock.id) }
             if let h = HeadphoneDatabase.bundled.models.first(where: { $0.name == "Sony MDR-7506" }) { model.sound.headphone = .init(enabled: true, profileID: h.id) }
-            let main = delegate.showMainWindow()
+            let main = delegate.showMainWindow(); main.setContentSize(CompactView.size)
             await wait(4); model.declineLatencyOffer(); await wait(3); save(main, folder, "main")
             model.settings.latencyAsked = []; await wait(1); save(main, folder, "main-latency-offer")
             for p in SoundPage.allCases { model.soundPage = p; let w = delegate.showStudio(.sound); await wait(1.5); save(w, folder, "studio-sound-\(p.rawValue)") }
             for s in AppSection.allCases where s != .sound { let w = delegate.showStudio(s); await wait(1.5); save(w, folder, "studio-\(s.rawValue)") }
+            // The list of models, moved the way a dragged scroll bar does, and as it opens from the small window.
+            let page = delegate.showStudio(.headphones); await wait(1)
+            if let list = longList(in: page.contentView), let rows = list.documentView {
+                for (part, name) in [(0.6, "middle"), (1.0, "end")] { list.contentView.scroll(to: NSPoint(x: 0, y: (rows.frame.height - list.contentView.bounds.height) * part)); list.reflectScrolledClipView(list.contentView); await wait(1); save(page, folder, "headphones-\(name)") }
+            } else { print("MEASURED no long list found") }
+            let picker = UnboundWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 340), styleMask: [.titled], backing: .buffered, defer: false); picker.isReleasedWhenClosed = false
+            picker.contentView = NSHostingView(rootView: AnyView(HeadphoneList(startsInSearch: true).padding(10).background(Theme.panel).environment(model))); picker.makeKeyAndOrderFront(nil); await wait(1.5); save(picker, folder, "headphones-picker"); picker.orderOut(nil)
             model.settings.appearance = .light; main.makeKeyAndOrderFront(nil); await wait(1.5); save(main, folder, "main-light")
             model.settings.appearance = .dark
             // Lowest height, equalizer off, and the offer in the way it looks on a first start.
@@ -54,6 +61,11 @@ final class UnboundWindow: NSWindow {
             NSApp.terminate(nil)
         }
         return true
+    }
+    private static func longList(in v: NSView?) -> NSScrollView? {
+        if let s = v as? NSScrollView, (s.documentView?.frame.height ?? 0) > 20_000 { return s }
+        for w in v?.subviews ?? [] { if let s = longList(in: w) { return s } }
+        return nil
     }
     private static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
     private static func cpu(_ w: NSWindow, _ name: String) async {

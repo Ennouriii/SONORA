@@ -47,21 +47,16 @@ struct HeadphoneList: View {
         let all = HeadphoneDatabase.bundled.models, mine = Self.matches(model.headphones.map(\.model), search), included = Self.matches(all, search)
         VStack(spacing: 10) {
             TextField("Search \(all.count.formatted()) models", text: $search).textFieldStyle(.roundedBorder).controlSize(.small).focused($searching)
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
-                        if !mine.isEmpty { header("My profiles"); ForEach(mine) { m in row(m).contextMenu { Button("Delete") { delete(m.id) } } } }
-                        if !included.isEmpty { header("Included"); ForEach(included) { row($0) } }
-                        if mine.isEmpty && included.isEmpty { Text("No model matches “\(search)”. You can import its AutoEQ ParametricEQ.txt file.").font(.label).foregroundStyle(Theme.secondary).padding(6) }
-                    }
-                }
-                .onAppear { if startsInSearch { searching = true } }
-                .task {
-                    // Rows far down are laid out only when they come into view, so the first jump lands near the model, the next one on it.
-                    guard let id = model.sound.headphone.profileID else { return }
-                    for _ in 0..<3 { scroll.scrollTo(id, anchor: .center); try? await Task.sleep(for: .milliseconds(40)) }
+            // The chosen model stands first instead of being scrolled to: macOS 15 shows nothing after a jump that far.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    if search.isEmpty, let now = model.selectedHeadphone?.model { header("Chosen"); row(now) }
+                    if !mine.isEmpty { header("My profiles"); ForEach(mine) { m in row(m).contextMenu { Button("Delete") { delete(m.id) } } } }
+                    if !included.isEmpty { header("Included"); ForEach(included) { row($0) } }
+                    if mine.isEmpty && included.isEmpty { Text("No model matches “\(search)”. You can import its AutoEQ ParametricEQ.txt file.").font(.label).foregroundStyle(Theme.secondary).padding(6) }
                 }
             }
+            .onAppear { if startsInSearch { searching = true } }
         }
     }
     /// Every word has to appear somewhere in the name, in any order. Accents do not matter.
@@ -73,7 +68,7 @@ struct HeadphoneList: View {
     private func delete(_ id: UUID) { if model.sound.headphone.profileID == id { model.sound.headphone = .init() }; model.headphones.removeAll { $0.id == id } }
     private func row(_ p: HeadphoneModel) -> some View {
         let on = model.sound.headphone.profileID == p.id
-        return Button { model.sound.headphone = .init(enabled: true, profileID: p.id); chosen() } label: { Text(p.name).font(.label).foregroundStyle(on ? Theme.accent : Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.vertical, 4).background(on ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle()) }
+        return Button { model.sound.headphone = .init(enabled: true, profileID: p.id); chosen() } label: { Text(p.name).font(.label).foregroundStyle(on ? Theme.accent : Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).frame(height: 23).background(on ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 4)).contentShape(Rectangle()) }
             .buttonStyle(.plain).help("\(p.name), measured by \(p.source)")
     }
 }

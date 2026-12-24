@@ -13,6 +13,7 @@ for i in range(rate * 60):
 f = wave.open("/tmp/program.wav", "wb"); f.setnchannels(2); f.setsampwidth(2); f.setframerate(rate); f.writeframes(out.tobytes())
 PY
 (for _ in 1 2 3 4 5; do afplay /tmp/program.wav; done) & PLAYER=$!; trap 'kill $PLAYER 2>/dev/null; killall afplay 2>/dev/null' EXIT
+defaults write -g AppleShowScrollBars -string WhenScrolling      # as with a trackpad
 APP=build/dd/Build/Products/Debug/SawTone.app; DATA=$(mktemp -d)
 open -n --stdout /tmp/shots.txt --env SAWTONE_SNAPSHOTS="$1" --env SAWTONE_DATA_DIR="$DATA" "$APP"
 # macOS 26 ignores the permission that ci-audio.sh grants, so it is granted in the dialog, like a user does.
