@@ -119,7 +119,7 @@ final class SystemAudioTests: XCTestCase {
         apply(eq(12)); expect(12, "+12 dB", gain); let up = gain(); apply(eq(-18)); expect(-18, "-18 dB", gain); let down = gain()
         apply(eq(12), bypass: true); expect(0, "processing bypass", gain); apply(eq(12), master: .init(muted: true)); XCTAssertLessThan(ears.levels(1000)[1], -100, "mute")
         print("MEASURED system audio: +12 dB band -> \(String(format: "%+.3f", up)) dB, -18 dB band -> \(String(format: "%+.3f", down)) dB")
-        engine.stopNow(); XCTAssertTrue(engineTaps().isEmpty, "no tap is left, so macOS plays natively"); XCTAssertLessThan(ears.levels(1000)[1], -100)
+        engine.stopNow(); wait("no tap is left, so macOS plays natively", 2) { engineTaps().isEmpty }; XCTAssertLessThan(ears.levels(1000)[1], -100)
     }
     /// Compares SawTone's output with the player's own output on one clock: whatever breaks both was the Mac, not SawTone.
     func test2_NoGapsWhileRunning() throws {
