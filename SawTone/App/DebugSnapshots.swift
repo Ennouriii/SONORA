@@ -9,23 +9,35 @@ import SwiftUI
         Task {
             let model = delegate.model
             if let rock = model.presets.first(where: { $0.factoryKey == "rock" }) { model.applyPreset(rock.id) }
+            if let h = HeadphoneDatabase.bundled.models.first(where: { $0.name == "Sony MDR-7506" }) { model.sound.headphone = .init(enabled: true, profileID: h.id) }
             let main = delegate.showMainWindow()
             await wait(4); save(main, folder, "main")
-            for s in AppSection.allCases { let w = delegate.showStudio(s); await wait(s == .plugins ? 4 : 1.5); save(w, folder, "studio-\(s.rawValue)") }
+            for p in SoundPage.allCases { model.soundPage = p; let w = delegate.showStudio(.sound); await wait(1.5); save(w, folder, "studio-sound-\(p.rawValue)") }
+            for s in AppSection.allCases where s != .sound { let w = delegate.showStudio(s); await wait(1.5); save(w, folder, "studio-\(s.rawValue)") }
             model.settings.appearance = .light; main.makeKeyAndOrderFront(nil); await wait(1.5); save(main, folder, "main-light")
             model.settings.appearance = .dark
+            // Lowest height, equalizer off, and the offer in the way it looks on a first start.
+            model.sound.eq.enabled = false; let full = main.contentRect(forFrameRect: main.frame).size
+            main.setContentSize(CompactView.minimum); await wait(1.5); save(main, folder, "main-low-eq-off")
+            main.setContentSize(full); model.sound.eq.enabled = true; model.closeLatencyOutcome()
             let menu = NSHostingView(rootView: AnyView(MenuBarView(openMain: {}).environment(model))); menu.frame.size = menu.fittingSize
             let w = NSWindow(contentRect: menu.frame, styleMask: [.borderless], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = menu; w.orderFront(nil)
             await wait(1); save(w, folder, "menubar")
             w.orderOut(nil)
-            await cpu(main, "small window"); await cpu(delegate.showStudio(.dashboard), "Dashboard"); await cpu(delegate.showStudio(.analyzer), "Audio Analyzer")
+            await cpu(main, "small window"); model.soundPage = .equalizer; await cpu(delegate.showStudio(.sound), "Studio equalizer"); model.soundPage = .levels; await cpu(delegate.showStudio(.sound), "Studio levels")
+            // The short test, as the offer in the small window starts it.
+            main.makeKeyAndOrderFront(nil); let offered = model.latencyOffer != nil, asked = Date(); model.measureLatency(quick: true)
+            await wait(6); save(main, folder, "main-latency-test")
+            while model.isMeasuring, Date().timeIntervalSince(asked) < 90 { await wait(0.5) }
+            print("MEASURED quick latency test: offered \(offered), \(Int(Date().timeIntervalSince(asked))) s, \(model.latency.outcome ?? "no outcome")")
+            await wait(2); save(main, folder, "main-latency-outcome"); model.closeLatencyOutcome()
             // The whole latency test, started as the button does.
             model.measureLatency(); let began = Date()
             while model.isMeasuring, Date().timeIntervalSince(began) < 170 { await wait(0.5) }
             print("MEASURED latency test in the app: \(Int(Date().timeIntervalSince(began))) s, best \(model.latency.report?.best.map { "\($0.setup.route.rawValue) \($0.setup.frames), \(String(format: "%.1f", $0.delayMs)) ms" } ?? "none"), problem \(model.latency.problem ?? "none")")
             let sheet = NSHostingView(rootView: AnyView(LatencyView().environment(model))); sheet.frame.size = sheet.fittingSize
             w.setContentSize(sheet.frame.size); w.contentView = sheet; w.orderFront(nil); await wait(1); save(w, folder, "latency"); w.orderOut(nil)
-            model.useMeasuredSetup(); let settings = delegate.showStudio(.settings); await wait(3); save(settings, folder, "settings-tuned")
+            if let r = model.latency.report, let b = r.everyday ?? r.best { model.use(b, on: r.deviceUID) }; let settings = delegate.showStudio(.settings); await wait(3); save(settings, folder, "settings-tuned")
             let i = model.engineInfo
             print("MEASURED after choosing it: \(i.state), route \(i.route.rawValue), \(i.bufferFrames) frames, shows \(String(format: "%.1f", i.addedMs)) ms added")
             try? model.latency.report?.text.write(toFile: folder + "/latency-report.txt", atomically: true, encoding: .utf8)

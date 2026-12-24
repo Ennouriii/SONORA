@@ -354,6 +354,7 @@ final class AppModel {
         switch e {
         case .progress(let p, let step): latency.progress = p; latency.step = step; return
         case .finished(let r):
+            if !settings.latencyAsked.contains(r.deviceUID) { settings.latencyAsked.append(r.deviceUID) }
             let outcome = quick ? useQuickResult(r) : nil           // first, because the engine does not follow settings while `isMeasuring`
             latency = .init(report: r, quick: quick, outcome: outcome)
             do { try Data(r.text.utf8).write(to: latencyReportFile, options: .atomic) } catch { latency.problem = "The report could not be saved: \(error.localizedDescription)" }
@@ -371,14 +372,13 @@ final class AppModel {
     /// The output for which the small window offers the quick test: one that has not been measured and whose own delay
     /// does not make the difference pointless, as with Bluetooth and AirPlay.
     var latencyOffer: OutputDevice? {
-        guard let d = engineInfo.device, engineInfo.state.isRunning, !engineInfo.permissionSuspect, !settings.lowCPU, [.builtIn, .headphones, .usb, .thunderbolt].contains(d.transport),
+        guard !isMeasuring, let d = engineInfo.device, engineInfo.state.isRunning, !engineInfo.permissionSuspect, !settings.lowCPU, [.builtIn, .headphones, .usb, .thunderbolt].contains(d.transport),
               settings.latencySetups[d.uid] == nil, !settings.latencyAsked.contains(d.uid) else { return nil }
         return d
     }
     func declineLatencyOffer() { if let d = latencyOffer { settings.latencyAsked.append(d.uid) } }
     func closeLatencyOutcome() { latency.outcome = nil }
     private func useQuickResult(_ r: LatencyTest.Report) -> String {
-        if !settings.latencyAsked.contains(r.deviceUID) { settings.latencyAsked.append(r.deviceUID) }
         let usual = r.results.first { $0.setup.route == .mix && $0.problem == nil }?.delayMs
         if let e = r.everyday, e.delayMs < (usual ?? .infinity) - 3 {
             use(e, on: r.deviceUID)

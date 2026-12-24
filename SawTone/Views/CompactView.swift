@@ -18,17 +18,17 @@ struct CompactView: View {
         VStack(spacing: 0) {
             titleBar
             rule
+            LatencyBar()
             HStack(spacing: 0) { VolumePane().frame(maxWidth: .infinity); Rectangle().fill(Theme.well).frame(width: 1); BalancePane().frame(maxWidth: .infinity) }.frame(height: 116).background(Theme.panel)
             rule
             VStack(spacing: 10) {
-                equalizerHeader
                 PresetBar()
                 HeadphoneBar(openStudio: openStudio)
                 preamp
                 // In a low window the graph gives up height first, then the faders reach their minimum.
-                if showsGraph { ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(minHeight: 50, maxHeight: 118).clipShape(RoundedRectangle(cornerRadius: 5)) }
+                if showsGraph { ResponseGraph(showSpectrum: model.settings.analyzer.enabled && model.settings.analyzer.overlayOnCurve).frame(minHeight: 50, maxHeight: 130).clipShape(RoundedRectangle(cornerRadius: 5)) }
                 FaderBank().layoutPriority(-1)
-            }.padding(.horizontal, 14).padding(.vertical, 11).frame(maxHeight: .infinity)
+            }.padding(.horizontal, 14).padding(.vertical, 12).frame(maxHeight: .infinity)
             rule
             OutputBar()
         }
@@ -42,31 +42,11 @@ struct CompactView: View {
             Text("SawTone").font(.system(size: 13, weight: .bold)).kerning(2.2)
             HStack(spacing: 8) {
                 Spacer()
-                Button("Studio") { openStudio(.dashboard) }.buttonStyle(QuietButton()).help("Mixer, effects, headphones, plugins and settings")
+                Button(model.bypass ? "Original" : "Compare") { model.bypass.toggle() }.buttonStyle(QuietButton(prominent: model.bypass)).disabled(!model.isOn).help("Switch between the original and the processed sound")
+                Button("Studio") { openStudio(.sound) }.buttonStyle(QuietButton()).help("Effects, app volumes, headphones, devices and settings")
                 Toggle("SawTone", isOn: $model.isOn).toggleStyle(LitSwitch()).controlSize(.small).help(model.isOn ? "Turn SawTone off" : "Turn SawTone on")
             }.padding(.trailing, 12)
         }.frame(height: 38).background(Theme.sidebar)
-    }
-
-    private var equalizerHeader: some View {
-        @Bindable var model = model
-        return HStack(spacing: 10) {
-            Toggle("Equalizer", isOn: $model.sound.eq.enabled).toggleStyle(LitSwitch()).controlSize(.small)
-            Text("Equalizer").font(.system(size: 14, weight: .semibold))
-            Spacer()
-            if !model.sound.eq.linked { Picker("Channel", selection: $model.editingChannel) { ForEach(StereoChannel.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(width: 104) }
-            Button(model.bypass ? "Original" : "Compare") { model.bypass.toggle() }.buttonStyle(QuietButton(prominent: model.bypass)).disabled(!model.isOn).help("Switch between the original and the processed sound")
-            Menu {
-                Toggle("Link Left and Right", isOn: Binding(get: { model.sound.eq.linked }, set: model.setEQLinked))
-                if !model.sound.eq.linked { Button("Copy Left to Right") { model.sound.eq.copy(from: .left) }; Button("Copy Right to Left") { model.sound.eq.copy(from: .right) } }
-                Toggle("Show Spectrum", isOn: $model.settings.analyzer.overlayOnCurve)
-                Divider()
-                Button("Reset All Bands") { model.resetEqualizer() }
-                Button("Restore Default Frequencies") { model.restoreDefaultFrequencies() }
-                Divider()
-                Button("Open Large Equalizer") { openStudio(.equalizer) }; Button("Settings…") { openStudio(.settings) }
-            } label: { Image(systemName: "gearshape").font(.system(size: 13)) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().foregroundStyle(Theme.secondary).accessibilityLabel("Equalizer options")
-        }
     }
 
     private var preamp: some View {
@@ -76,7 +56,56 @@ struct CompactView: View {
             HorizontalSlider(value: $model.sound.eq.preamp, range: EQSettings.preampRange, reset: 0, label: "Global gain", format: Format.db)
             NumberField(value: model.sound.eq.preamp, range: EQSettings.preampRange, step: 0.5, width: 62, label: "Global gain", format: Format.db) { model.sound.eq.preamp = $0 }
             Button("Auto") { model.sound.eq.preamp = FrequencyResponse.suggestedPreamp(model.sound.eq, sampleRate: model.engineInfo.sampleRate) }.buttonStyle(QuietButton()).help("Lower the level just enough that boosted bands cannot clip")
+            if !model.sound.eq.linked { Picker("Channel", selection: $model.editingChannel) { ForEach(StereoChannel.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(width: 104) }
+            Menu {
+                Toggle("Link Left and Right", isOn: Binding(get: { model.sound.eq.linked }, set: model.setEQLinked))
+                if !model.sound.eq.linked { Button("Copy Left to Right") { model.sound.eq.copy(from: .left) }; Button("Copy Right to Left") { model.sound.eq.copy(from: .right) } }
+                Toggle("Show Spectrum", isOn: $model.settings.analyzer.overlayOnCurve)
+                Divider()
+                Button("Reset All Bands") { model.resetEqualizer() }
+                Button("Restore Default Frequencies") { model.restoreDefaultFrequencies() }
+                Divider()
+                Button("Open Large Equalizer") { model.soundPage = .equalizer; openStudio(.sound) }; Button("Settings…") { openStudio(.settings) }
+            } label: { Image(systemName: "gearshape").font(.system(size: 13)) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().foregroundStyle(Theme.secondary).accessibilityLabel("Equalizer options")
         }
+    }
+}
+
+/// Offers the quick latency test once for each output, shows its progress and then what it achieved.
+private struct LatencyBar: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if model.latency.quick, let p = model.latency.progress {
+            bar { Text("Looking for a faster setup. You hear a quiet hiss for about half a minute."); Spacer(minLength: 8); ProgressView(value: p).progressViewStyle(.linear).frame(width: 90); Button("Stop") { model.stopMeasuring() }.buttonStyle(QuietButton()) }
+        } else if let text = model.latency.outcome {
+            bar { Text(text); Spacer(minLength: 8); Button("OK") { model.closeLatencyOutcome() }.buttonStyle(QuietButton()) }
+        } else if model.latencyOffer != nil {
+            bar {
+                Text(String(format: "Sound arrives %.0f ms late here. A short test can shorten that.", model.engineInfo.addedMs)).help("SawTone tries four ways to route the sound with a quiet hiss, and keeps the fastest one that has some reserve.")
+                Spacer(minLength: 8)
+                Button("Not Now") { model.declineLatencyOffer() }.buttonStyle(QuietButton())
+                Button("Test") { model.measureLatency(quick: true) }.buttonStyle(QuietButton(prominent: true))
+            }
+        }
+    }
+    private func bar(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8, content: content).font(.caption11).foregroundStyle(Theme.text).lineLimit(2).padding(.horizontal, 14).frame(height: 38).background(Theme.raised)
+            Rectangle().fill(Theme.well).frame(height: 1)
+        }
+    }
+}
+
+/// Which part of the sound the row switches on or off. The same width in both rows, so the menus line up.
+private struct RowSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+    let help: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(title, isOn: $isOn).toggleStyle(LitSwitch()).controlSize(.small).help(help)
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(isOn ? Theme.text : Theme.secondary).lineLimit(1)
+        }.frame(width: 124, alignment: .leading)
     }
 }
 
@@ -125,16 +154,21 @@ private struct BalancePane: View {
 private struct PresetBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
+        @Bindable var model = model
         HStack(spacing: 8) {
+            RowSwitch(title: "Equalizer", isOn: $model.sound.eq.enabled, help: "Turns the preset with its faders on or off. The headphone correction and your own effects stay as they are.")
+            menu
             Button { if let p = model.activePreset { model.deletePreset(p.id) } } label: { Image(systemName: "minus").frame(width: 12, height: 14) }.buttonStyle(QuietButton()).disabled(model.activePreset?.isFactory ?? true).help("Delete this preset").accessibilityLabel("Delete preset")
-            Menu {
-                let mine = model.presets.filter { !$0.isFactory }
-                if !mine.isEmpty { Section("My presets") { ForEach(mine) { p in Button(p.name) { model.applyPreset(p.id) } } } }
-                Section("Factory presets") { ForEach(model.presets.filter(\.isFactory)) { p in Button(p.name) { model.applyPreset(p.id) } } }
-            } label: { Text(model.activeProfileDescription).font(.system(size: 13)).frame(maxWidth: .infinity) }
-                .menuStyle(.button).buttonStyle(WellButton()).accessibilityLabel("Preset: \(model.activeProfileDescription)")
             Button { SavePresetPrompt.run(model) } label: { Image(systemName: "plus").frame(width: 12, height: 14) }.buttonStyle(QuietButton()).help("Save the current sound as a preset").accessibilityLabel("Save preset")
         }
+    }
+    private var menu: some View {
+        Menu {
+            let mine = model.presets.filter { !$0.isFactory }
+            if !mine.isEmpty { Section("My presets") { ForEach(mine) { p in Button(p.name) { model.applyPreset(p.id) } } } }
+            Section("Factory presets") { ForEach(model.presets.filter(\.isFactory)) { p in Button(p.name) { model.applyPreset(p.id) } } }
+        } label: { Text(model.activeProfileDescription).font(.system(size: 13)).frame(maxWidth: .infinity) }
+            .menuStyle(.button).buttonStyle(WellButton(lit: model.sound.eq.enabled)).accessibilityLabel("Preset: \(model.activeProfileDescription)")
     }
 }
 
@@ -146,16 +180,15 @@ private struct HeadphoneBar: View {
     var body: some View {
         let chosen = model.selectedHeadphone, on = model.sound.headphone.enabled && chosen != nil
         HStack(spacing: 8) {
-            Toggle("Headphone correction", isOn: Binding(get: { on }, set: { if chosen == nil { choosing = true } else { model.sound.headphone.enabled = $0 } }))
-                .toggleStyle(LitSwitch()).controlSize(.small).help(on ? "Turn headphone correction off" : "Turn headphone correction on")
+            RowSwitch(title: "Headphones", isOn: Binding(get: { on }, set: { if chosen == nil { choosing = true } else { model.sound.headphone.enabled = $0 } }), help: "Corrects the sound of your headphones, with any preset. SawTone remembers the choice for each output.")
             Button { choosing.toggle() } label: {
-                Label(chosen?.name ?? "Choose your headphones", systemImage: "headphones").font(.system(size: 13)).foregroundStyle(on ? Theme.accent : Theme.secondary)
+                Text(chosen?.name ?? "Choose your headphones").font(.system(size: 13))
             }
-            .buttonStyle(WellButton()).help("Corrects the sound of your headphones. Runs after the equalizer, so your EQ stays as it is.")
+            .buttonStyle(WellButton(lit: on)).help("Choose from \(HeadphoneDatabase.bundled.models.count.formatted()) models")
             .accessibilityLabel("Headphone model: \(chosen?.name ?? "none")")
             .popover(isPresented: $choosing, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HeadphoneList { choosing = false }.frame(height: 320)
+                    HeadphoneList(startsInSearch: true) { choosing = false }.frame(height: 320)
                     Button("Show Curve and Filters…") { choosing = false; openStudio(.headphones) }.buttonStyle(QuietButton())
                 }.padding(12).frame(width: 300).background(Theme.panel).foregroundStyle(Theme.text).tint(Theme.accent)
             }
@@ -165,8 +198,9 @@ private struct HeadphoneBar: View {
 }
 
 struct WellButton: ButtonStyle {
+    var lit = true
     func makeBody(configuration c: ButtonStyleConfiguration) -> some View {
-        HStack { Spacer(minLength: 0); c.label.foregroundStyle(Theme.accent).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.accent) }
+        HStack { Spacer(minLength: 0); c.label.foregroundStyle(lit ? Theme.accent : Theme.secondary).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(lit ? Theme.accent : Theme.secondary) }
             .padding(.horizontal, 10).padding(.vertical, 6).background(Theme.well, in: RoundedRectangle(cornerRadius: 5)).overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.stroke)).contentShape(Rectangle())
     }
 }

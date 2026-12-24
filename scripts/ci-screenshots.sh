@@ -19,8 +19,8 @@ open -n --stdout /tmp/shots.txt --env SAWTONE_SNAPSHOTS="$1" --env SAWTONE_DATA_
 if [[ $(sw_vers -productVersion) == 26.* ]]; then /tmp/ci-allow "another build of the app"; fi
 sleep 6; screencapture -x "$1/desktop.png"
 PID=$(pgrep -x SawTone | head -1); [[ -n "$PID" ]] || { echo "app did not start"; exit 0; }
-for _ in $(seq 270); do kill -0 $PID 2>/dev/null || break; sleep 1; done
-if kill -0 $PID 2>/dev/null; then echo "still running after 270 s"; sample $PID 2 -mayDie | head -60; kill -9 $PID; fi
+for _ in $(seq 330); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+if kill -0 $PID 2>/dev/null; then echo "still running after 330 s"; sample $PID 2 -mayDie | head -60; kill -9 $PID; fi
 ls -la "$1"
 grep MEASURED /tmp/shots.txt; cp "$1/latency-report.txt" "$(dirname "$1")/" 2>/dev/null
 for f in "$1"/*.png; do sips -Z 1400 "$f" >/dev/null 2>&1; done; ls ~/Library/Logs/DiagnosticReports 2>/dev/null
