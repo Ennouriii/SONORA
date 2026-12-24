@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>$(DEVELOPMENT_LANGUAGE)</string>
-	<key>CFBundleDisplayName</key><string>SONORA</string>
+	<key>CFBundleDisplayName</key><string>SawTone</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
@@ -14,7 +14,7 @@
 	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
 	<key>LSMinimumSystemVersion</key><string>$(MACOSX_DEPLOYMENT_TARGET)</string>
-	<key>NSAudioCaptureUsageDescription</key><string>SONORA receives the sound your apps play so it can equalize it and send it to your speakers. Audio is processed in memory on this Mac and never recorded or uploaded.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>SawTone receives the sound your apps play so it can equalize it and send it to your speakers. Audio is processed in memory on this Mac and never recorded or uploaded.</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>Independent educational project. Headphone profiles: AutoEQ (MIT License), measurements by oratory1990.</string>
 	<key>NSPrincipalClass</key><string>NSApplication</string>

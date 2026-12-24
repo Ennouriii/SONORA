@@ -1,7 +1,7 @@
-"""Draws the SONORA app icon (needs Pillow): python3 scripts/make-icon.py"""
+"""Draws the SawTone app icon (needs Pillow): python3 scripts/make-icon.py"""
 import json, math, pathlib
 from PIL import Image, ImageDraw, ImageFilter
-OUT = pathlib.Path(__file__).parent.parent / "SONORA/Resources/Assets.xcassets"
+OUT = pathlib.Path(__file__).parent.parent / "SawTone/Resources/Assets.xcassets"
 S = 2048
 def lerp(a, b, t): return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 body = Image.new("RGBA", (S, S)); d = ImageDraw.Draw(body)

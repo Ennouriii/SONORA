@@ -1,0 +1,189 @@
+import AVFoundation
+import XCTest
+@testable import SawTone
+
+final class ModelTests: XCTestCase {
+    private var folder: URL!
+    override func setUp() { folder = FileManager.default.temporaryDirectory.appendingPathComponent("sawtone-\(UUID().uuidString)") }
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    func testEqualizerAlwaysHasTenValidBands() {
+        var e = EQSettings(); XCTAssertEqual(e.left.map(\.frequency), [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]); XCTAssertTrue(e.left.allSatisfy { $0.q == 1 && $0.gain == 0 && $0.enabled })
+        e.update(2, channel: .left) { $0.frequency = 5; $0.gain = 99; $0.q = 0 }; XCTAssertEqual(e.left[2], EQBand(frequency: 20, gain: 24, q: 0.1)); XCTAssertEqual(e.right[2], e.left[2])
+        e.update(2, channel: .left) { $0.frequency = .nan; $0.gain = .infinity }; XCTAssertEqual(e.left[2].frequency, 125); XCTAssertEqual(e.left[2].gain, 0)
+        e.left.append(EQBand(frequency: 440)); e.right.removeAll(); let v = e.validated(); XCTAssertEqual(v.left.count, 10); XCTAssertEqual(v.right.count, 10)
+        e = EQSettings(); e.linked = false; e.update(0, channel: .right) { $0.gain = 5 }; XCTAssertEqual(e.left[0].gain, 0); e.copy(from: .right); XCTAssertEqual(e.left[0].gain, 5)
+    }
+    func testNumberParsing() {
+        XCTAssertEqual(Format.parse("1.5 kHz"), 1500); XCTAssertEqual(Format.parse("1k"), 1000); XCTAssertEqual(Format.parse("-3,5 dB"), -3.5); XCTAssertEqual(Format.parse("80 %", percent: true), 0.8); XCTAssertNil(Format.parse("abc")); XCTAssertNil(Format.parse(""))
+        for f in EQBand.defaultFrequencies { XCTAssertEqual(Format.parse(Format.hz(f)), f); XCTAssertEqual(Format.parse(Format.shortHz(f)), f) }
+    }
+    func testVolumeKnob() {
+        XCTAssertEqual(VolumeKnob.gain(position: 0.75), 0); XCTAssertEqual(VolumeKnob.gain(position: 1), 12); XCTAssertEqual(VolumeKnob.gain(position: 0), -60); XCTAssertEqual(VolumeKnob.percentToGain(0.5), -12.04, accuracy: 0.01)
+        for g in [-50.0, -12, -1, 0, 6, 12] { XCTAssertEqual(VolumeKnob.gain(position: VolumeKnob.position(gain: g)), g, accuracy: 1e-9) }
+    }
+    func testFactoryPresets() {
+        let names = ["Flat", "Bass Boost", "Deep Bass", "Rock", "Metal", "Jazz", "Classical", "Acoustic", "Pop", "Electronic", "Vocal", "Podcast", "Movie", "Gaming", "Night Listening", "Warm Sound", "Bright Sound", "Studio Neutral"]
+        XCTAssertEqual(FactoryPresets.all.map(\.name), names); XCTAssertEqual(Set(FactoryPresets.all.map(\.id)).count, 18)
+        for p in FactoryPresets.all { XCTAssertEqual(p.eq.left.count, 10); XCTAssertLessThan(FrequencyResponse.combined(p.eq, at: FrequencyResponse.grid(), sampleRate: 48000).max()!, 3, "\(p.name) is likely to clip") }
+    }
+    func testPresetFilesRoundTrip() throws {
+        var eq = EQSettings(); eq.linked = false; for i in 0..<10 { eq.update(i, channel: .left) { $0 = EQBand(frequency: 100 + Double(i) * 50, gain: Double(i) - 5, q: 0.5 + Double(i) * 0.3, enabled: i % 2 == 0) }; eq.update(i, channel: .right) { $0.gain = 2 } }
+        var fx = EffectsSettings(); fx.compressor.enabled = true; fx.compressor.ratio = 7
+        let back = try PresetLibrary.importing(PresetLibrary.export([Preset(name: "Mine", eq: eq, effects: fx)]), into: [Preset(name: "mine", eq: EQSettings())])
+        XCTAssertEqual(back[0].eq, eq); XCTAssertEqual(back[0].effects, fx); XCTAssertEqual(back[0].name, "Mine 2"); XCTAssertFalse(back[0].isFactory)
+        XCTAssertThrowsError(try PresetLibrary.importing(Data("{}".utf8), into: [])); XCTAssertThrowsError(try PresetLibrary.importing(Data(#"{"format":"sawtone-presets","version":99,"presets":[{}]}"#.utf8), into: []))
+        XCTAssertThrowsError(try PresetLibrary.importing(Data(#"{"format":"sawtone-presets","version":2,"presets":[{"name":"x","eq":{"left":[]}}]}"#.utf8), into: []))
+    }
+    func testRestoringFactoryPresetsKeepsCustomOnes() { var p = FactoryPresets.all; p[3].name = "Broken"; p.remove(at: 0); p.append(Preset(name: "Mine", eq: EQSettings())); let r = PresetLibrary.restoringFactory(p); XCTAssertEqual(r.count, 19); XCTAssertEqual(r[3].name, "Rock"); XCTAssertEqual(r.last?.name, "Mine") }
+
+    func testConfigurationSurvivesRestart() {
+        let store = ConfigurationStore(folder: folder); XCTAssertEqual(store.load().1, .fresh); var c = Configuration()
+        c.sound.eq.update(3, channel: .left) { $0 = EQBand(frequency: 333, gain: -7.5, q: 2.25, enabled: false) }; c.master.gain = -8; c.apps["com.spotify.client"] = .init(name: "Spotify", gain: -6, processing: .preset, presetID: c.presets[3].id)
+        c.deviceProfiles["uid"] = .init(name: "DAC", transport: "usb", sound: c.sound, gain: -3, savedAt: Date(timeIntervalSince1970: 1000)); c.rules = [.init(trigger: .appRunning(bundleID: "us.zoom.xos", name: "Zoom"), presetID: c.presets[10].id), .init(trigger: .outputType(.bluetooth), presetID: c.presets[1].id)]
+        c.headphones = [.init(name: "X", source: "Y", preamp: -3, filters: [.init(kind: .lowShelf, frequency: 105, gain: 4, q: 0.7)])]; c.plugins = [.init(name: "P", manufacturer: "M", type: 1, subType: 2, manufacturerCode: 3, state: Data([1, 2]))]
+        store.saveNow(c); let (back, outcome) = ConfigurationStore(folder: folder).load(); XCTAssertEqual(outcome, .loaded); XCTAssertEqual(back, c)
+    }
+    func testMigrationFromVersionOneMakesABackup() throws {
+        let store = ConfigurationStore(folder: folder)
+        try Data(#"{"sound":{"eq":{"enabled":true,"gains":[1,2,3,4,5,6,7,8,9,10],"frequencies":[40,62,125,250,500,1000,2000,4000,8000,16000]}},"master":{"volume":0.5},"presets":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Old","eq":{"gains":[3,0,0,0,0,0,0,0,0,0]}}]}"#.utf8).write(to: store.file)
+        let (c, outcome) = store.load(); XCTAssertEqual(outcome, .migrated(from: 1)); XCTAssertEqual(c.sound.eq.left.map(\.gain), (1...10).map(Double.init)); XCTAssertEqual(c.sound.eq.left[0].frequency, 40); XCTAssertEqual(c.sound.eq.left[0].q, 1)
+        XCTAssertEqual(c.master.gain, -6.02, accuracy: 0.01); XCTAssertEqual(c.presets.first?.eq.left[0].gain, 3); XCTAssertEqual(store.availableBackups().filter { $0.lastPathComponent.contains("schema-v1") }.count, 1)
+    }
+    func testDamagedAndFutureFiles() throws {
+        let store = ConfigurationStore(folder: folder); var c = Configuration(); c.master.gain = -9; store.saveNow(c); _ = try store.backup(label: "good"); try Data("{ not json".utf8).write(to: store.file)
+        let (back, outcome) = store.load(); guard case .recovered = outcome else { return XCTFail("\(outcome)") }; XCTAssertEqual(back.master.gain, -9)
+        try Data(#"{"schemaVersion":99,"sound":{}}"#.utf8).write(to: store.file); XCTAssertThrowsError(try store.read(store.file))
+        try Data(#"{"schemaVersion":2,"sound":{"eq":{"preamp":-3}}}"#.utf8).write(to: store.file); XCTAssertEqual(store.load().0.sound.eq.preamp, -3, "missing keys fall back to defaults")
+    }
+    func testAutoEQImport() throws {
+        let t = "Preamp: -6.2 dB\r\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\r\nFilter 2: ON PK Fc 2470 Hz Gain -3.7 dB Q 0.94\r\nFilter 3: OFF PK Fc 100 Hz Gain 1 dB Q 1\r\nFilter 4: ON HSC Fc 10000 Hz Gain 2.5 dB Q 0.70\r\n"
+        let p = try AutoEQParser.parse(t, name: "Test"); XCTAssertEqual(p.preamp, -6.2); XCTAssertEqual(p.filters, [.init(kind: .lowShelf, frequency: 105, gain: 5.5, q: 0.7), .init(kind: .peaking, frequency: 2470, gain: -3.7, q: 0.94), .init(kind: .highShelf, frequency: 10000, gain: 2.5, q: 0.7)])
+        XCTAssertEqual(try AutoEQParser.parse(AutoEQParser.export(p), name: "Test").filters, p.filters)
+        for bad in ["", "GraphicEQ: 20 -5; 21 -4", "Filter 1: ON XX Fc 1 Hz Gain 1 dB", "Filter 1: ON PK Fc 99999 Hz Gain 1 dB Q 1"] { XCTAssertThrowsError(try AutoEQParser.parse(bad, name: "x"), bad) }
+    }
+    func testBundledHeadphones() { let db = HeadphoneDatabase.bundled; XCTAssertGreaterThanOrEqual(db.profiles.count, 60); XCTAssertTrue(db.license.contains("MIT")); XCTAssertTrue(db.profiles.allSatisfy { !$0.filters.isEmpty && $0.filters.count <= 32 && $0.source.contains("oratory1990") }) }
+
+    func testAutomationHasOneWinner() {
+        let a = UUID(), b = UUID(); var rules: [AutomationRule] = [.init(trigger: .appRunning(bundleID: "zoom", name: "Zoom"), presetID: a), .init(trigger: .outputType(.bluetooth), presetID: b), .init(trigger: .outputDevice(uid: "x", name: "X"), presetID: a)]
+        let c = AutomationContext(runningApps: ["zoom"], outputKey: "x", outputTransport: .bluetooth); func win(_ c: AutomationContext, _ p: Set<UUID> = [a, b]) -> UUID? { AutomationResolver.winner(rules, in: c, presets: p)?.id }
+        XCTAssertEqual(win(c), rules[0].id); rules[0].enabled = false; XCTAssertEqual(win(c), rules[1].id); XCTAssertEqual(win(c, [a]), rules[2].id, "rules pointing at deleted presets are skipped"); XCTAssertNil(win(.init()))
+    }
+    /// Core Audio can block for minutes behind a permission dialog. Quit and Emergency Bypass must not wait for it.
+    func testStopReturnsWhenCoreAudioIsStuck() {
+        let engine = SystemAudioEngine(), release = DispatchSemaphore(value: 0); engine.perform { _ in release.wait() }
+        let t = Date(); XCTAssertFalse(engine.stopNow(timeout: 0.5)); XCTAssertLessThan(Date().timeIntervalSince(t), 1); release.signal(); XCTAssertTrue(engine.stopNow()); XCTAssertEqual(engine.currentInfo().state, .off)
+    }
+    func testTapPlanning() {
+        func app(_ id: String, _ p: [UInt32]) -> AudioApp { AudioApp(id: id, name: id, path: nil, processes: p, isPlaying: true, isBackground: false) }
+        var planner = TapPlanner(); let apps = [app("a", [1]), app("b", [2, 3]), app("c", [4])]
+        XCTAssertEqual(planner.plan(apps: apps, settings: [:]), TapPlan())
+        var p = planner.plan(apps: apps, settings: ["b": .init(name: "b", gain: -6), "c": .init(name: "c", processing: .excluded)]); XCTAssertEqual(p.apps, [.init(key: "b", source: 1, processes: [2, 3])]); XCTAssertEqual(p.excluded, [4]); XCTAssertEqual(p.globalExclusions, [2, 3, 4])
+        let again = planner.plan(apps: apps, settings: [:]); XCTAssertEqual(again.apps.map(\.key), ["b"], "slots are kept for the session")
+        p = planner.plan(apps: [app("b", [2, 3, 9])], settings: ["b": .init(name: "b", gain: -6)]); XCTAssertTrue(p.sameShape(as: again)); XCTAssertNotEqual(p, again)
+        let many = (0..<40).map { app("m\($0)", [UInt32(100 + $0)]) }; XCTAssertEqual(planner.plan(apps: many, settings: Dictionary(uniqueKeysWithValues: many.map { ($0.id, AppMixSettings(name: "", muted: true)) })).apps.count, TapPlanner.capacity - 1)
+    }
+    func testHelperProcessesBelongToTheirApp() { XCTAssertEqual(AudioAppResolver.outermostApp("/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"), "/Applications/Google Chrome.app"); XCTAssertNil(AudioAppResolver.outermostApp("/usr/bin/afplay")) }
+
+    func testImpulseResponseLoading() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func write(_ name: String, rate: Double, channels: AVAudioChannelCount, frames: Int, _ value: (Int) -> Float) throws -> URL {
+            let url = folder.appendingPathComponent(name), f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)!, b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(frames))!; b.frameLength = AVAudioFrameCount(frames)
+            for c in 0..<Int(channels) { for i in 0..<frames { b.floatChannelData![c][i] = value(i) } }
+            var s = f.settings; s[AVLinearPCMIsNonInterleaved] = false; try AVAudioFile(forWriting: url, settings: s).write(from: b); return url
+        }
+        let ir = try write("a.wav", rate: 44100, channels: 1, frames: 4410) { $0 == 100 ? 0.5 : 0 }
+        let same = try ImpulseResponse.load(ir, sampleRate: 44100, normalize: false); XCTAssertEqual(same.info.frames, 4410); XCTAssertEqual(same.left[100], 0.5, accuracy: 1e-4); XCTAssertEqual(same.left, same.right)
+        let up = try ImpulseResponse.load(ir, sampleRate: 96000, normalize: false); XCTAssertEqual(Double(up.info.frames), 9600, accuracy: 60); XCTAssertEqual(up.left.reduce(0, +), 0.5, accuracy: 0.02, "DC gain is preserved across resampling")
+        XCTAssertEqual(try ImpulseResponse.load(ir, sampleRate: 44100, normalize: true).left[100], 1, accuracy: 1e-3)
+        XCTAssertThrowsError(try ImpulseResponse.load(try write("s.wav", rate: 48000, channels: 1, frames: 100) { _ in 0 }, sampleRate: 48000, normalize: true)); XCTAssertThrowsError(try ImpulseResponse.load(try write("l.wav", rate: 8000, channels: 1, frames: 8000 * 7) { _ in 0.1 }, sampleRate: 48000, normalize: true))
+        let junk = folder.appendingPathComponent("j.wav"); try Data("nope".utf8).write(to: junk); XCTAssertThrowsError(try ImpulseResponse.load(junk, sampleRate: 48000, normalize: true)); XCTAssertThrowsError(try ImpulseResponse.load(folder.appendingPathComponent("x.mp3"), sampleRate: 48000, normalize: true))
+    }
+
+    // MARK: Latency
+
+    private func noise(_ n: Int) -> [Float] { LatencyTest.noise(seconds: 1 + n / 48000, rate: 48000).dropFirst(44).withUnsafeBytes { Array($0.bindMemory(to: Int16.self).prefix(n)).map { Float($0) / 32768 } } }
+
+    func testDelayAnalysis() {
+        let x = noise(48000), late = [Float](repeating: 0, count: 1147) + x.dropLast(1147).map { $0 * 0.5 }
+        let clean = DelayAnalysis.compare(original: x, played: late, limit: 12000); XCTAssertEqual(Set(clean.delays), [1147]); XCTAssertEqual(clean.damaged, 0); XCTAssertGreaterThan(clean.compared, 100)
+        let early = Array(x.dropFirst(300)) + [Float](repeating: 0, count: 300), ahead = DelayAnalysis.compare(original: x, played: early, limit: 12000); XCTAssertEqual(Set(ahead.delays), [-300]); XCTAssertEqual(ahead.damaged, 0)
+        var hole = late; for i in 9000..<9064 { hole[i] = 0 }; let found = DelayAnalysis.compare(original: x, played: hole, limit: 12000).damaged; XCTAssertTrue((1...2).contains(found), "\(found)")
+        XCTAssertTrue(DelayAnalysis.compare(original: x, played: [Float](repeating: 0, count: 48000), limit: 12000).delays.isEmpty)
+    }
+    /// Capture and playback on two devices: the ring between them must neither lose nor repeat a sample, whatever the order of the callbacks.
+    func testSplitRouteIsSampleExact() {
+        for (capture, play) in [(128, 128), (512, 128), (100, 128), (32, 64)] {
+            let kernel: OpaquePointer = st_kernel_create(), io: OpaquePointer = st_io_create(kernel); defer { st_io_destroy(io); st_kernel_destroy(kernel) }
+            st_kernel_prepare(kernel, 48000, 4096); var p = KernelParameters.build(sound: .init(), master: .init(), bypass: true, headphone: nil); st_kernel_set_params(kernel, &p); st_kernel_set_gate(kernel, true); st_kernel_snap(kernel)
+            var layout = STIOLayout(); layout.tapCount = 1; layout.outputChannel.1 = 1; st_io_configure(io, layout, 48000)
+            let x = noise(60000); var y: [Float] = [], sent = 0, calls = 0
+            func late() -> Int { calls += 1; return calls % 3 == 0 ? play / 4 : 0 }
+            var input = [Float](repeating: 0, count: capture * 2), output = [Float](repeating: 0, count: play * 2)
+            while sent + capture <= x.count {
+                for i in 0..<capture { input[2 * i] = x[sent + i]; input[2 * i + 1] = x[sent + i] }; sent += capture
+                input.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = st_io_capture_proc(0, &t, &l, &t2, &none, &t3, UnsafeMutableRawPointer(io)) }
+                // Every third playback is a quarter of a buffer late.
+                while y.count + play + late() <= sent {
+                    output.withUnsafeMutableBytes { b in var l = AudioBufferList(mNumberBuffers: 1, mBuffers: .init(mNumberChannels: 2, mDataByteSize: UInt32(b.count), mData: b.baseAddress)); var t = AudioTimeStamp(); var none = AudioBufferList(), t2 = t, t3 = t; _ = st_io_play_proc(0, &t, &none, &t2, &l, &t3, UnsafeMutableRawPointer(io)) }
+                    for i in 0..<play { y.append(output[2 * i]) }
+                }
+            }
+            // The first sound comes out after a few buffers of settling, and possibly ahead of the frame count of `y`.
+            let r = DelayAnalysis.compare(original: Array(x.dropFirst(16000)), played: Array(y.dropFirst(15000)), limit: 2000)
+            XCTAssertEqual(Set(r.delays).count, 1, "\(capture)/\(play): \(r.delays)"); XCTAssertEqual(r.damaged, 0, "\(capture)/\(play)"); XCTAssertGreaterThan(r.compared, 500)
+        }
+    }
+    /// Plays `power(t)` through the guard's two decisions, as the engine does. `share` of it reaches the engine until the
+    /// repair that works, the first one unless `repairs` says otherwise. The new tap hears everything, `late` seconds later. Returns when something was found missing.
+    private func alarms(_ seconds: Double, late: Double = 0.06, repairs: Int = 1, share: (Double) -> Double = { _ in 1 }, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
+        var watch = SoundWatch(), check: SoundCheck?, heard = 0.0, reference = 0.0, began = 0.0, found: [Double] = [], checks = 0
+        for step in 0..<Int(seconds * 1000) {
+            let t = Double(step) / 1000; heard += power(t) * (found.count < repairs ? share(t) : 1) / 1000
+            if check != nil, t - began > 0.05 + late { reference += power(t - late) / 1000 }
+            guard step % 100 == 0 else { continue }
+            if var c = check {
+                _ = watch.add(time: t, heard: heard, checking: true); let v = c.add(time: t, heard: heard, reference: reference); check = v == nil ? c : nil
+                if let v { watch.checked(time: t, wasMissing: v == .missing); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
+            } else if watch.add(time: t, heard: heard) != nil { watch.checkStarts(time: t); check = SoundCheck(); reference = 0; began = t; checks += 1 }
+        }
+        return (found, checks)
+    }
+    func testMissingSoundIsNoticed() throws {
+        for late in [0.02, 0.06, 0.1] { for length in [0.05, 0.13, 0.4, 0.7] { let r = alarms(60, late: late) { $0.truncatingRemainder(dividingBy: 0.77) < length ? 0.02 : 0 }; XCTAssertEqual(r.found, [], "pulses of \(length) s, \(late) s late"); XCTAssertGreaterThan(r.checks, 0, "the routine check") } }
+        var seed: UInt64 = 7; let levels = (0..<1000).map { _ -> Double in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return pow(10, -4.5 + 3 * Double(seed >> 33) / Double(1 << 31)) }
+        XCTAssertEqual(alarms(100) { levels[Int($0 / 0.12)] }.found, [], "music with large jumps in level")
+        XCTAssertEqual(alarms(40) { $0 > 9 && $0 < 9.4 ? 0 : 0.01 }.found, [], "the app itself stutters"); XCTAssertEqual(alarms(40) { $0 > 9 ? 0 : 0.01 }.found, [], "the app stops"); XCTAssertEqual(alarms(40) { _ in 0 }.found, [])
+        for (share, limit) in [(0.0, 1.6), (0.5, 2.6), (0.7, 3), (0.8, 5.5)] {
+            let r = alarms(60, share: { $0 > 20 ? share : 1 }) { $0 > 20 && $0 < 20.2 ? 0 : 0.0025 }.found
+            XCTAssertEqual(r.count, 1, "\(share) of the sound is left"); XCTAssertLessThan(try XCTUnwrap(r.first), 20 + limit, "\(share) of the sound is left")
+        }
+        func mixed(_ t: Double) -> Double {
+            if t < 8 { return Int(t * 10) % 7 < 2 ? 0.005 : 0 }
+            if t < 12.4 { return 0.00125 }
+            return t < 12.8 ? 0 : 0.0025
+        }
+        // A repair that fails is noticed, and one that works is recognized.
+        for share in [0.0, 0.5, 0.7] {
+            let r = alarms(60, repairs: 2, share: { $0 > 20 ? share : 1 }) { _ in 0.0025 }.found
+            XCTAssertEqual(r.count, 2, "\(share) left, the first repair fails"); XCTAssertLessThan((r.last ?? 99) - (r.first ?? 0), 5, "\(share) left, the first repair fails")
+        }
+        for works in [true, false] {
+            var w = SoundWatch(); w.repairStarts(level: 0.002); for i in 0..<20 { _ = w.add(time: Double(i) * 0.1, heard: Double(i) * (works ? 0.00025 : 0.0001)) }
+            XCTAssertEqual(w.repairWorked, works)
+        }
+        // Right after a check. An earlier version ignored drops at that time, and the app was gone for half a minute.
+        for k in 0..<20 {
+            let lost = 13.6 + Double(k) * 0.15, r = alarms(60, share: { $0 > lost ? 0.5 : 1 }) { mixed($0) }.found
+            XCTAssertEqual(r.count, 1, "lost at \(lost) s"); XCTAssertLessThan(try XCTUnwrap(r.first), lost + 9, "lost at \(lost) s")
+        }
+    }
+    func testHeadphoneSearch() {
+        let all = HeadphoneDatabase.bundled.profiles; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
+        let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
+    }
+    func testMeasuredSetupIsUsedOnItsDeviceOnly() {
+        let o = SystemAudioEngine.Options(bufferFrames: 512, tuned: ["speakers": .init(route: .split, frames: 64)])
+        XCTAssertEqual(o.setup(for: "speakers"), .init(route: .split, frames: 64)); XCTAssertEqual(try? JSONDecoder().decode(LatencySetup.self, from: JSONEncoder().encode(LatencySetup(route: .split, frames: 64, unreportedMs: 3))), .init(route: .split, frames: 64, unreportedMs: 3)); XCTAssertEqual(o.setup(for: "headphones"), .init(route: .mix, frames: 512))
+    }
+}

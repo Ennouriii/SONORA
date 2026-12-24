@@ -24,13 +24,13 @@ jobs:
       - name: Create the release
         run: |
           set -euo pipefail
-          DMG=$(ls release/SONORA-*.dmg | sort -V | tail -1); VERSION=$(basename "$DMG" .dmg); VERSION=${VERSION#SONORA-}; SUM=$(sha256sum "$DMG" | cut -d' ' -f1)
+          DMG=$(ls release/SawTone-*.dmg | sort -V | tail -1); VERSION=$(basename "$DMG" .dmg); VERSION=${VERSION#SawTone-}; SUM=$(sha256sum "$DMG" | cut -d' ' -f1)
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION is already published"; exit 0; fi
           grep -q "$SUM" docs/STATUS.md || { echo "The DMG is not the tested one listed in docs/STATUS.md"; exit 1; }
           cat > notes.md <<NOTES
-          Download **SONORA-$VERSION.dmg** below. For macOS 14.4 or later, on Apple silicon or Intel. No audio driver needed.
+          Download **SawTone-$VERSION.dmg** below. For macOS 14.4 or later, on Apple silicon or Intel. No audio driver needed.
 
-          1. Open the DMG and drag SONORA to Applications.
+          1. Open the DMG and drag SawTone to Applications.
           2. Open it. macOS blocks it the first time: go to System Settings → Privacy & Security and click **Open Anyway**.
           3. Play something and click **Allow** when macOS asks for access to system audio.
 
@@ -38,4 +38,4 @@ jobs:
 
           SHA-256: \`$SUM\`
           NOTES
-          gh release create "v$VERSION" "$DMG" --target "$GITHUB_SHA" --title "SONORA $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" "$DMG" --target "$GITHUB_SHA" --title "SawTone $VERSION" --notes-file notes.md
