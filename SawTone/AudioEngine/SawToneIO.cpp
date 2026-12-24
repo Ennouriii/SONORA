@@ -26,6 +26,18 @@ struct HoleFinder {
         return found;
     }
 };
+/// The last second or so of what was received. Overwritten all the time, and never leaves the app's memory.
+struct Tape {
+    static constexpr uint64_t kFrames = 65536, kMask = kFrames - 1;
+    std::vector<float> data = std::vector<float>(kFrames);
+    std::atomic<uint64_t> written{0};
+    bool copy(float *to, int n) const {
+        const uint64_t w = written.load(std::memory_order_acquire);
+        if (n <= 0 || n > (int)(kFrames / 2) || w < (uint64_t)n) return false;
+        for (int i = 0; i < n; ++i) to[i] = data[(w - (uint64_t)n + (uint64_t)i) & kMask];
+        return true;
+    }
+};
 /// Audio on its way from the capture callback to the playback callback of the split route.
 struct Bridge {
     static constexpr uint64_t kFrames = 8192, kMask = kFrames - 1;
@@ -58,6 +70,7 @@ struct STIO {
     std::atomic<double> energy{0};
     std::atomic<uint32_t> holes{0};
     HoleFinder finders[ST_MAX_SOURCES];
+    Tape tape;
 };
 
 STIO *st_io_create(STKernel *kernel) {
@@ -75,6 +88,7 @@ float st_io_span(const STIO *io) { return io->span.load(std::memory_order_relaxe
 uint32_t st_io_faults(const STIO *io) { return io->gaps.load(std::memory_order_relaxed) + io->overruns.load(std::memory_order_relaxed); }
 double st_io_energy(const STIO *io) { return io->energy.load(std::memory_order_relaxed); }
 uint32_t st_io_holes(const STIO *io) { return io->holes.load(std::memory_order_relaxed); }
+bool st_io_copy_received(const STIO *io, float *to, int n) { return io->tape.copy(to, n); }
 void st_io_read_stats(STIO *io, STIOStats *o) {
     o->callbacks = io->callbacks; o->discontinuities = io->gaps; o->overruns = io->overruns;
     o->load = io->load; o->peakLoad = io->peak.exchange(0);
@@ -116,16 +130,17 @@ int collect(STIO *io, const AudioBufferList *in, int frames, STSourceBuffer *sou
 }
 
 /// Energy of all sources together, and the holes in them. There is one writer, so load and store are enough.
-void meter(std::atomic<double> &total, std::atomic<uint32_t> &holes, HoleFinder *finders, const STSourceBuffer *sources, int count, int frames) {
+void meter(std::atomic<double> &total, std::atomic<uint32_t> &holes, HoleFinder *finders, Tape &tape, const STSourceBuffer *sources, int count, int frames) {
     uint32_t found = 0;
     for (int s = 0; s < count; ++s) found += finders[s].add(sources[s], frames);
     if (found) holes.store(holes.load(std::memory_order_relaxed) + found, std::memory_order_relaxed);
-    double sum = 0;
+    double sum = 0; const uint64_t w = tape.written.load(std::memory_order_relaxed);
     for (int i = 0; i < frames; ++i) {
         float mid = 0;
         for (int s = 0; s < count; ++s) mid += sources[s].left[i * sources[s].stride] + sources[s].right[i * sources[s].stride];
-        sum += (double)(0.25f * mid * mid);
+        tape.data[(w + (uint64_t)i) & Tape::kMask] = 0.5f * mid; sum += (double)(0.25f * mid * mid);
     }
+    tape.written.store(w + (uint64_t)frames, std::memory_order_release);
     total.store(total.load(std::memory_order_relaxed) + sum, std::memory_order_relaxed);
 }
 
@@ -185,7 +200,7 @@ OSStatus st_io_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList
     if (frames <= 0) return noErr;
     STSourceBuffer sources[ST_MAX_SOURCES];
     const int count = collect(io, in, frames, sources);
-    meter(io->energy, io->holes, io->finders, sources, count, frames);
+    meter(io->energy, io->holes, io->finders, io->tape, sources, count, frames);
     render(io, sources, count, Outputs(io->layout, out), 0, frames);
     if (inTime && outTime && (inTime->mFlags & outTime->mFlags & kAudioTimeStampHostTimeValid)) noteSpan(io, (double)(int64_t)(outTime->mHostTime - inTime->mHostTime) * io->ticksToSeconds);
     finish(io, started, outTime, frames, in ? in->mNumberBuffers : 0, true);
@@ -200,7 +215,7 @@ OSStatus st_io_capture_proc(AudioObjectID, const AudioTimeStamp *, const AudioBu
     const int frames = std::min((int)(in->mBuffers[first].mDataByteSize / (in->mBuffers[first].mNumberChannels * sizeof(float))), (int)Bridge::kFrames / 2);
     if (frames <= 0) return noErr;
     STSourceBuffer sources[ST_MAX_SOURCES];
-    meter(io->energy, io->holes, io->finders, sources, collect(io, in, frames, sources), frames);
+    meter(io->energy, io->holes, io->finders, io->tape, sources, collect(io, in, frames, sources), frames);
     const uint64_t w = br.written.load(std::memory_order_relaxed);
     for (int t = 0; t < io->layout.tapCount && t < ST_MAX_SOURCES; ++t) {
         float *to = br.tap(t); const auto index = first + (UInt32)t;
@@ -263,11 +278,12 @@ OSStatus st_io_play_proc(AudioObjectID, const AudioTimeStamp *, const AudioBuffe
 
 // MARK: Meter
 
-struct STMeter { int buffer; std::atomic<double> energy{0}; std::atomic<uint32_t> holes{0}; HoleFinder finder; };
+struct STMeter { int buffer; std::atomic<double> energy{0}; std::atomic<uint32_t> holes{0}; HoleFinder finder; Tape tape; };
 STMeter *st_meter_create(int buffer) { auto *m = new STMeter(); m->buffer = std::max(buffer, 0); return m; }
 void st_meter_destroy(STMeter *m) { delete m; }
 double st_meter_energy(const STMeter *m) { return m->energy.load(std::memory_order_relaxed); }
 uint32_t st_meter_holes(const STMeter *m) { return m->holes.load(std::memory_order_relaxed); }
+bool st_meter_copy_received(const STMeter *m, float *to, int n) { return m->tape.copy(to, n); }
 OSStatus st_meter_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *in, const AudioTimeStamp *, AudioBufferList *, const AudioTimeStamp *, void *client) {
     auto *m = static_cast<STMeter *>(client);
     if (!in || in->mNumberBuffers <= (UInt32)m->buffer) return noErr;
@@ -276,7 +292,7 @@ OSStatus st_meter_proc(AudioObjectID, const AudioTimeStamp *, const AudioBufferL
     if (!b.mData || ch < 1) return noErr;
     const float *d = static_cast<const float *>(b.mData);
     const STSourceBuffer s = {d, ch > 1 ? d + 1 : d, ch, 0};
-    meter(m->energy, m->holes, &m->finder, &s, 1, (int)(b.mDataByteSize / ((UInt32)ch * sizeof(float))));
+    meter(m->energy, m->holes, &m->finder, m->tape, &s, 1, (int)(b.mDataByteSize / ((UInt32)ch * sizeof(float))));
     return noErr;
 }
 

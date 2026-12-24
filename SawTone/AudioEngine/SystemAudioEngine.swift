@@ -63,7 +63,9 @@ final class SystemAudioEngine: @unchecked Sendable {
     private var device: AggregateDevice?
     private var procID: AudioDeviceIOProcID?
     private var watch = SoundWatch()
-    private var check: (reference: LevelReference, verdict: SoundCheck, torn: Bool)?
+    private var check: (reference: LevelReference, verdict: SoundCheck)?
+    /// Routes on which the guard has seen a perfect match, and how much the two still differed then.
+    private var exact: [String: Double] = [:]
     private var strikes = 0
     private var guardTimer: DispatchSourceTimer?
     private var guardPausedUntil = Date.distantPast
@@ -433,19 +435,29 @@ final class SystemAudioEngine: @unchecked Sendable {
     /// Only while SawTone really plays, so that nothing here can ask for a permission.
     private func checkForMissingSound() {
         guard procID != nil, info.state == .active, !info.idle, Date() > guardPausedUntil else { check = nil; watch.reset(); return }
-        let time = ProcessInfo.processInfo.systemUptime, heard = st_io_energy(io) / info.sampleRate, holes = st_io_holes(io)
+        guard let d = info.device else { return }
+        let time = ProcessInfo.processInfo.systemUptime, heard = st_io_energy(io) / info.sampleRate, holes = st_io_holes(io), faults = st_io_faults(io), here = key(info.route, d) + "|" + d.uid
         if var now = check {
-            _ = watch.add(time: time, heard: heard, holes: holes, checking: true)
-            let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy, holes: holes, referenceHoles: now.reference.holes); check = now
+            _ = watch.add(time: time, heard: heard, holes: holes, faults: faults, checking: true)
+            let match = compare(now.reference, tolerance: max(0.02, 100 * (exact[here] ?? 0)))
+            let verdict = now.verdict.add(time: time, heard: heard, reference: now.reference.energy, holes: holes, referenceHoles: now.reference.holes, match: match); check = now
             guard let verdict else { return }
-            check = nil; watch.checked(time: time, verdict: verdict, torn: now.torn)
+            if let match, match.isSame, match.rest < 0.003 { exact[here] = max(exact[here] ?? 0, match.rest) }
+            let found = match.map { String(format: "%.4f alike, difference %.1e, damaged %.2f, level %.2f", $0.match, $0.rest, $0.damaged, $0.got / $0.wanted) } ?? "only the energy was compared"
+            Log.engine.info("guard: \(String(describing: verdict), privacy: .public); \(found, privacy: .public)")
+            check = nil; watch.checked(time: time, verdict: verdict)
             if verdict == .missing { fetchBack(now.verdict) }
             return
         }
-        guard let reason = watch.add(time: time, heard: heard, holes: holes) else { return }
+        guard let reason = watch.add(time: time, heard: heard, holes: holes, faults: faults) else { return }
         watch.checkStarts(time: time)
-        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, verdict: .fine, torn: reason == .torn); return }
-        check = (new, SoundCheck(), reason == .torn); info.checks += 1
+        guard reason != .silence || Self.anotherAppIsPlaying(), let own = AudioProcess.object(for: getpid()), let new = try? LevelReference(plan.guardTarget(own: own)) else { watch.checked(time: time, verdict: .fine); return }
+        check = (new, SoundCheck(comparable: exact[here] != nil, secondOpinion: watch.unclear > 0)); info.checks += 1
+    }
+    private func compare(_ reference: LevelReference, tolerance: Double) -> SoundMatch? {
+        guard tolerance < 0.31, abs(reference.rate - info.sampleRate) < 1, let theirs = reference.latest(SoundMatch.referencePart) else { return nil }
+        var mine = [Float](repeating: 0, count: SoundMatch.enginePart)
+        return st_io_copy_received(io, &mine, Int32(mine.count)) ? SoundMatch.compare(engine: mine, reference: theirs, tolerance: tolerance) : nil
     }
     /// First the gentle way. If that did not bring the sound back, new taps, then the safest route. If nothing helps, the
     /// guard itself is probably wrong.
@@ -458,13 +470,15 @@ final class SystemAudioEngine: @unchecked Sendable {
         strikes = again ? strikes + 1 : 1; watch.repairStarts(level: found.goal)
         losses.removeAll { now.timeIntervalSince($0) > 600 }; losses.append(now); info.losses += 1
         func note(_ action: String) {
-            missing.append(MissingSound(route: info.route, frames: info.bufferFrames, wanted: found.wanted, got: found.got, length: found.length, torn: found.torn, action: action))
+            missing.append(MissingSound(route: info.route, frames: info.bufferFrames, wanted: found.wanted, got: found.got, length: found.length, damaged: found.damaged, action: action))
             if missing.count > 40 { missing.removeFirst() }
         }
         let canBeSafer = info.route != .mix || info.bufferFrames < 512, often = losses.count > 5 && canBeSafer
         Log.engine.error("sound went missing on route \(self.info.route.rawValue, privacy: .public), \(self.info.bufferFrames) frames, attempt \(self.strikes)")
         let taps = [globalTap].compactMap { $0 } + appTaps
         if strikes == 1, !often, taps.allSatisfy({ $0.reconnect() }) { note("reconnected"); publish(); return }
+        // Nothing is missing, and two repairs changed nothing: then the comparison is wrong here, not the sound.
+        if found.damaged, found.got > 0.9 * found.wanted, strikes > 2 { exact[key(info.route, d) + "|" + d.uid] = 1; strikes = 0; note("left as it is"); publish(); return }
         if strikes > (canBeSafer ? 3 : 2) { guardPausedUntil = now.addingTimeInterval(300); strikes = 0; losses = []; note("nothing helped, resting for 5 minutes"); publish(); return }
         if often || strikes == 3 {
             losses = [now]

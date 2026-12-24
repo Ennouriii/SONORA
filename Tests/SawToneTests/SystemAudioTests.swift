@@ -252,7 +252,7 @@ final class SystemAudioTests: XCTestCase {
     /// After such a moment macOS 26 can deliver every buffer with a piece missing, without end. SawTone has to notice and
     /// reconnect. What counts is the sound inside SawTone: a tap that listens from outside can be damaged as well.
     func testJ_SoundIsWholeAgainAfterAStall() throws {
-        executionTimeAllowance = 200; try play(tone(440, 0.1, seconds: 180)); apply(); let kernel = engine.kernel; startActive(); st_kernel_set_analyzer_enabled(kernel, true); Thread.sleep(forTimeInterval: 1.5)
+        executionTimeAllowance = 200; try play(tone(440, 0.1, seconds: 180)); try play(tone(1000, 0.05, seconds: 180)); apply(); let kernel = engine.kernel; startActive(); st_kernel_set_analyzer_enabled(kernel, true); Thread.sleep(forTimeInterval: 4)
         for ms in [100.0, 200, 300, 300, 300, 300] {
             stall(ms); let known = engine.missingSound().count; var picture = "", longest = 0, now = 0
             for _ in 0..<32 {
@@ -260,11 +260,12 @@ final class SystemAudioTests: XCTestCase {
                 var bad = 0, peak: Float = 0
                 for i in 2..<9600 { let bend: Float = l[i] - 2 * l[i - 1] + l[i - 2]; if abs(bend) > 0.004 { bad += 1 }; peak = max(peak, abs(l[i])) }
                 let silent = peak < 0.05
-                let broken = silent || bad > 9; now = broken ? now + 1 : 0; longest = max(longest, now)
-                if silent { picture += "_" } else if bad > 9 { picture += "X" } else { picture += bad > 0 ? "x" : "." }
+                let both = abs(level(l, 440, rate: 48000, reference: 0.1, from: 0)) < 0.3 && abs(level(l, 1000, rate: 48000, reference: 0.05, from: 0)) < 0.3
+                let broken = silent || bad > 9 || !both; now = broken ? now + 1 : 0; longest = max(longest, now)
+                if silent { picture += "_" } else if bad > 9 { picture += "X" } else { picture += !both ? "1" : bad > 0 ? "x" : "." }
             }
             let took = String(format: "%.1f", Double(longest) * 0.2), found = engine.missingSound().dropFirst(known).map(\.text)
-            print("MEASURED \(Int(ms)) ms stall of the Mac: \(picture) (0.2 s each; X damaged, _ silent), \(took) s until the sound was whole; \(found)")
+            print("MEASURED \(Int(ms)) ms stall of the Mac: \(picture) (0.2 s each; X damaged, 1 an app too quiet or gone, _ silent), \(took) s until the sound was whole; \(found)")
             XCTAssertLessThan(longest, 15, "still damaged or silent after 3 s")
         }
         st_kernel_set_analyzer_enabled(kernel, false)

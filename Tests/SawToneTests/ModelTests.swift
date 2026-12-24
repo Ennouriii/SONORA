@@ -210,7 +210,7 @@ final class ModelTests: XCTestCase {
     /// Plays `power(t)` through the guard's two decisions, as the engine does. `share` of it reaches the engine until the
     /// repair that works, the first one unless `repairs` says otherwise. The new tap hears everything, `late` seconds later. Returns when something was found missing.
     private func alarms(_ seconds: Double, late: Double = 0.06, repairs: Int = 1, share: (Double) -> Double = { _ in 1 }, holes: (Double) -> Bool = { _ in false }, everywhere: Bool = false, badReferences: Int = 0, _ power: (Double) -> Double) -> (found: [Double], checks: Int) {
-        var mine: UInt32 = 0, theirs: UInt32 = 0, torn = false // about 100 holes a second, in the new tap only if `everywhere`
+        var mine: UInt32 = 0, theirs: UInt32 = 0 // about 100 holes a second, in the new tap only if `everywhere`
         var watch = SoundWatch(), check: SoundCheck?, heard = 0.0, reference = 0.0, began = 0.0, found: [Double] = [], checks = 0
         for step in 0..<Int(seconds * 1000) {
             let t = Double(step) / 1000; heard += power(t) * (found.count < repairs ? share(t) : 1) / 1000
@@ -219,8 +219,8 @@ final class ModelTests: XCTestCase {
             guard step % 100 == 0 else { continue }
             if var c = check {
                 _ = watch.add(time: t, heard: heard, holes: mine, checking: true); let v = c.add(time: t, heard: heard, reference: reference, holes: mine, referenceHoles: theirs); check = v == nil ? c : nil
-                if let v { watch.checked(time: t, verdict: v, torn: torn); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
-            } else if let reason = watch.add(time: t, heard: heard, holes: mine) { watch.checkStarts(time: t); check = SoundCheck(); torn = reason == .torn; reference = 0; theirs = 0; began = t; checks += 1 }
+                if let v { watch.checked(time: t, verdict: v); if v == .missing { found.append(t); watch.repairStarts(level: c.goal) } }
+            } else if watch.add(time: t, heard: heard, holes: mine) != nil { watch.checkStarts(time: t); check = SoundCheck(); reference = 0; theirs = 0; began = t; checks += 1 }
         }
         return (found, checks)
     }
@@ -249,8 +249,8 @@ final class ModelTests: XCTestCase {
             XCTAssertEqual(r.count, 2, "\(share) left, the first repair fails"); XCTAssertLessThan((r.last ?? 99) - (r.first ?? 0), 5, "\(share) left, the first repair fails")
         }
         for works in [true, false] {
-            var w = SoundWatch(); w.repairStarts(level: 0.002); for i in 0..<20 { _ = w.add(time: Double(i) * 0.1, heard: Double(i) * (works ? 0.00025 : 0.0001)) }
-            XCTAssertEqual(w.repairWorked, works)
+            var w = SoundWatch(), t = 0.0; w.repairStarts(level: 0.002); while t < 9, w.add(time: t, heard: t * (works ? 0.0025 : 0.001)) == nil { t += 0.1 }
+            XCTAssertLessThan(t, 3, "a repair is checked soon"); XCTAssertFalse(w.repairWorked); w.checkStarts(time: t); w.checked(time: t + 1, verdict: works ? .fine : .missing); XCTAssertEqual(w.repairWorked, works)
         }
         // Right after a check. An earlier version ignored drops at that time, and the app was gone for half a minute.
         for k in 0..<20 {
@@ -284,6 +284,31 @@ final class ModelTests: XCTestCase {
             XCTAssertGreaterThan(count(frames) { $0 % 512 < 40 ? 0 : 1 }, 100, "40 frames of every 512 are missing"); XCTAssertGreaterThan(count(frames) { $0 % 512 < 384 ? 0 : 1 }, 100, "only 128 frames of every 512 arrive")
             XCTAssertLessThan(count(frames) { let n = $0 % 4800; return n < 2400 ? 0 : min(1, Float(n - 2400) / 200, Float(4800 - n) / 200) }, 3, "notes with short fades")
         }
+    }
+    /// The guard compares waveforms, so it also finds damage that costs hardly any energy.
+    func testWaveformsAreCompared() throws {
+        var seed: UInt64 = 11, low: Float = 0; func noise(_ n: Int, _ smooth: Float) -> [Float] { (0..<n).map { _ in seed = seed &* 6364136223846793005 &+ 1442695040888963407; low += smooth * (Float(seed >> 40) / Float(1 << 23) - 1 - low); return low * 0.2 } }
+        let one = noise(80000, 0.2), two = noise(80000, 0.4), now = 70000
+        func compare(late: Int = 700, tolerance: Double = 0.02, _ received: (Int) -> Float) -> SoundMatch? { SoundMatch.compare(engine: ((now - late - SoundMatch.enginePart)..<(now - late)).map(received), reference: ((now - SoundMatch.referencePart)..<now).map { one[$0] + two[$0] }, tolerance: tolerance) }
+        for late in [-9000, -300, 0, 512, 9000] { let m = try XCTUnwrap(compare(late: late) { one[$0] + two[$0] }); XCTAssertTrue(m.isSame, "\(late): \(m)"); XCTAssertLessThan(m.rest, 1e-6) }
+        XCTAssertTrue(try XCTUnwrap(compare { 0.5 * (one[$0] + two[$0]) }).isSame, "another gain")
+        let torn = try XCTUnwrap(compare { ($0 % 512 < 60 ? 0 : one[$0]) + two[$0] }); XCTAssertTrue(torn.isDifferent, "one of two apps loses 60 of 512 frames: \(torn)"); XCTAssertGreaterThan(torn.got, 0.9 * torn.wanted, "which the energy hardly shows")
+        XCTAssertTrue(try XCTUnwrap(compare { $0 % 512 < 60 ? one[$0 - 512] + two[$0 - 512] : one[$0] + two[$0] }).isDifferent, "old sound in place of new"); XCTAssertTrue(try XCTUnwrap(compare { one[$0] }).isDifferent, "one app is gone")
+        XCTAssertFalse(try XCTUnwrap(compare { $0 > now - 15000 && $0 < now - 14700 ? 0 : one[$0] + two[$0] }).isDifferent, "a single short dropout")
+        XCTAssertNil(SoundMatch.compare(engine: .init(repeating: 0, count: SoundMatch.enginePart), reference: .init(repeating: 0, count: SoundMatch.referencePart)), "silence")
+        /// Checks steady sound with that comparison and returns the verdict and how long it took.
+        func check(_ m: SoundMatch?, comparable: Bool = true, second: Bool = false) -> (SoundCheck.Verdict?, Double) {
+            var c = SoundCheck(comparable: comparable, secondOpinion: second), t = 0.0
+            while t < 8 { if let v = c.add(time: t, heard: 1 + t * 0.0025 * (m.map { $0.got / $0.wanted } ?? 1), reference: max(0, t - 0.1) * 0.0025, match: t > 0.5 ? m : nil) { return (v, t) }; t += 0.1 }
+            return (nil, t)
+        }
+        let same = SoundMatch(match: 1, rest: 0, damaged: 0, got: 0.0025, wanted: 0.0025); XCTAssertEqual(check(same).0, .fine); XCTAssertLessThan(check(same).1, 0.8, "a perfect match ends the check at once")
+        XCTAssertEqual(check(torn).0, .missing); XCTAssertLessThan(check(torn).1, 1.3); XCTAssertEqual(check(torn, comparable: false).0, .fine, "without an earlier perfect match only the energy counts")
+        var level = torn; level.got = level.wanted; XCTAssertEqual(check(level).0, .unclear, "either of the two can be the damaged one"); XCTAssertEqual(check(level, second: true).0, .missing); level.got = 1.2 * level.wanted; XCTAssertEqual(check(level, second: true).0, .unclear, "here the new tap is")
+        // After a jump of the clock or a dip in the sound there is a check soon, but not again and again.
+        var w = SoundWatch(), t = 0.0, times: [Double] = [], ends = -1.0
+        while t < 300 { let r = w.add(time: t, heard: t * 0.0025, faults: UInt32(t > 20 ? t * 2 : 0), checking: t < ends); if r != nil { times.append(t); w.checkStarts(time: t); ends = t + 0.5; w.checked(time: ends, verdict: .fine) }; t += 0.1 }
+        XCTAssertLessThan(try XCTUnwrap(times.first { $0 > 20 }), 22); XCTAssertLessThan(times.count, 20, "\(times)")
     }
     func testHeadphoneSearch() {
         let all = HeadphoneDatabase.bundled.models; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
