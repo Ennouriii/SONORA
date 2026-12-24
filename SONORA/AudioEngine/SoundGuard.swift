@@ -48,6 +48,8 @@ struct SoundCheck {
     private var samples: [Sample] = []
     private var from: Double?
     private var suspicious = 0
+    /// What the new tap and the engine received, in full-scale seconds, and for how long.
+    private(set) var wanted = 0.0, got = 0.0, length = 0.0
 
     /// The engine gets 0.2 s more at the start and 0.1 s more at the end than the reference. That covers the different
     /// delays of the two ways, so sound that starts, stops or pulses during a check is never taken for a loss.
@@ -60,13 +62,25 @@ struct SoundCheck {
         }
         func last(_ t: Double) -> Sample? { samples.last { $0.time <= t + 0.02 } }
         guard let first = samples.first(where: { $0.time >= from - 0.02 }), let to = last(time - 0.1), let early = last(first.time - 0.3) else { return nil }
-        let length = to.time - first.time, wanted = to.reference - first.reference, got = heard - early.heard, loud = wanted > SoundWatch.floor * length
+        length = to.time - first.time; wanted = to.reference - first.reference; got = heard - early.heard
+        let loud = wanted > SoundWatch.floor * length
         guard length >= 0.3 else { return nil }
-        if loud, heard - begin.heard < 1e-12 { return .missing }
+        if loud, heard - begin.heard < 1e-12 { got = 0; return .missing }
         guard length >= 1.2 else { return nil }
         if !loud || got >= 1.08 * wanted { return .fine }
         suspicious = got < 0.9 * wanted ? suspicious + 1 : 0
         return suspicious >= 2 ? .missing : length >= 4 ? .fine : nil
+    }
+}
+
+/// One time that sound went missing, for the latency report.
+struct MissingSound: Equatable, Sendable {
+    var time = Date(), route = CaptureRoute.mix, frames = 0
+    var wanted = 0.0, got = 0.0, length = 0.0
+    var action = ""
+    var text: String {
+        let share = wanted > 0 ? got / wanted * 100 : 0
+        return "\(time.formatted(date: .omitted, time: .standard)) \(route.rawValue) \(frames): received \(got == 0 ? "nothing" : "\(Int(share)) %") for \(String(format: "%.1f", length)) s; \(action)"
     }
 }
 

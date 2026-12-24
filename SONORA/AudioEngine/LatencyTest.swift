@@ -144,7 +144,7 @@ final class LatencyTest: @unchecked Sendable {
             results.append(r)
             if r.isStable { best = r; break }
         }
-        return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: otherSound))
+        return Report(results: results, best: best, deviceUID: device.uid, deviceName: device.name, text: Self.text(results, best, device, otherSound: otherSound, missing: engine.missingSound()))
     }
 
     private func measure(_ setup: LatencySetup, _ sound: AudioObjectID, _ own: AudioObjectID, _ device: OutputDevice, exact: Bool, seconds: Double) throws -> LatencyResult {
@@ -210,7 +210,7 @@ final class LatencyTest: @unchecked Sendable {
             Thread.sleep(forTimeInterval: 1)
         }
         let after = engine.currentInfo(), lost = after.losses - before.losses
-        if after.builds != before.builds { r.problem = "lost the test sound after a stutter of the player"; return }
+        if after.route != before.route || after.bufferFrames != before.bufferFrames { r.problem = "lost the test sound after a stutter of the player"; return }
         r.stutter = lost == 0 ? "the sound came back by itself" : "the sound went missing \(lost) of 2 times, SONORA had it back after \(String(format: "%.1f", slowest)) s"
     }
 
@@ -283,7 +283,7 @@ final class LatencyTest: @unchecked Sendable {
 
     // MARK: Report
 
-    static func text(_ results: [LatencyResult], _ best: LatencyResult?, _ d: OutputDevice, otherSound: Bool) -> String {
+    static func text(_ results: [LatencyResult], _ best: LatencyResult?, _ d: OutputDevice, otherSound: Bool, missing: [MissingSound] = []) -> String {
         func sysctl(_ name: String) -> String {
             var size = 0; sysctlbyname(name, nil, &size, nil, 0)
             var b = [CChar](repeating: 0, count: max(size, 1)); sysctlbyname(name, &b, &size, nil, 0); return String(cString: b)
@@ -303,7 +303,9 @@ final class LatencyTest: @unchecked Sendable {
             }
             lines.append(row + (r.problem ?? (r.isStable ? "clean, \(f(r.seconds, 0)) s" : "not clean, \(f(r.seconds, 0)) s")) + (r.stutter.map { "; after a stutter of the player \($0)" } ?? ""))
         }
-        lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.delayMs)) ms added by SONORA" } ?? "No setup ran cleanly.", "", "Values reported by macOS, in frames"]
+        lines += ["", best.map { "Fastest clean setup: \($0.setup.route.rawValue), \($0.usedFrames) frames, \(f($0.delayMs)) ms added by SONORA" } ?? "No setup ran cleanly.", ""]
+        lines.append("Sound that went missing since SONORA was opened (this test provokes it on purpose):" + (missing.isEmpty ? " none" : ""))
+        lines += missing.map(\.text); lines += ["", "Values reported by macOS, in frames"]
         lines += results.filter { !$0.hardware.isEmpty }.map { "\($0.setup.route.rawValue) \($0.setup.frames): \($0.hardware)" }
         return lines.joined(separator: "\n") + "\n"
     }
