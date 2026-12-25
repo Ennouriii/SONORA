@@ -171,6 +171,6 @@ xcodebuild test -project SawTone.xcodeproj -scheme SawTone -destination 'platfor
 
 Free to use, to learn from and to change, but **not to sell**: [PolyForm Noncommercial 1.0.0](LICENSE). If you want to use SawTone in a commercial product, please ask first.
 
-The headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License, © 2018–2022 Jaakko Pasanen), based on measurements by crinacle, oratory1990, Innerfidelity, Super Review, Rtings and [many others](SawTone/Resources/Licenses.txt). SawTone is not affiliated with Apple, eqMac or any headphone maker.
+The headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License, © 2018–2022 Jaakko Pasanen), based on measurements by crinacle, Innerfidelity, Super Review, ToneDeafMonk and [many others](SawTone/Resources/Licenses.txt). AutoEq's MIT license covers its code only and does not by itself license the underlying measurements; see [Licenses.txt](SawTone/Resources/Licenses.txt) for how the remaining sources are credited. SawTone is not affiliated with Apple, eqMac or any headphone maker.
 
 <p align="center"><i>SawTone 1.1.1 — made for personal, educational, non-commercial use.</i></p>
