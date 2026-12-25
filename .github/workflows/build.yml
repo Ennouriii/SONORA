@@ -1,25 +1,138 @@
-name: Build EQ Mac
+name: Build and test SawTone
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - 'arena/**'
+    paths-ignore:       # nothing to compile, and Mac minutes are expensive
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'release/**'
+      - 'test-builds/**'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # stores screenshots and the DMG where the results check can link to them
+  checks: write     # publishes the test report as a check
 
 jobs:
   build:
     name: Build macOS Application
     runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/build/ci
 
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Show macOS version
-        run: sw_vers
+      - name: Show versions
+        run: |
+          mkdir -p "$OUT"
+          { sw_vers; xcodebuild -version; swift --version; } 2>&1 | tee "$OUT/versions.txt"
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: DSP kernel tests
+        run: |
+          set -o pipefail
+          scripts/test-kernel.sh 2>&1 | tee "$OUT/kernel.txt"
+          scripts/test-kernel.sh --sanitize 2>&1 | tee "$OUT/kernel-sanitized.txt"
 
-      - name: List project files
-        run: ls -la
+      - name: Compile app and tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-expression-type-checking=400 -Xfrontend -warn-long-function-bodies=1200' 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|warning:|BUILD|\*\*" | sort -u
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd -skip-testing:SawToneTests/SystemAudioTests 2>&1 | tee "$OUT/unit.txt" | grep -E "error:|MEASURED|Executed|\*\*"
+
+      - name: Package DMG
+        run: |
+          set -o pipefail
+          scripts/build-dmg.sh 2>&1 | tee "$OUT/dmg.txt" | tail -20
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: SawTone-dmg
+          path: build/SawTone-*.dmg
+
+      - name: System audio tests
+        timeout-minutes: 13
+        if: always() && hashFiles('build/dd/Build/Products/Debug/SawTone.app/Contents/Info.plist') != ''
+        run: |
+          set -o pipefail
+          scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
+
+      - name: Screenshots
+        timeout-minutes: 9
+        if: always() && hashFiles('build/dd/Build/Products/Debug/SawTone.app/Contents/Info.plist') != ''
+        run: scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+
+      - name: Publish report
+        if: always()
+        run: scripts/ci-report.sh "$OUT"
+
+  macos26:
+    name: Same DMG on macOS 26
+    needs: build
+    # Also when an audio test failed on macOS 15: both results are worth having.
+    if: "!cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure')"
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OUT: ${{ github.workspace }}/build/ci
+      REPORT: SawTone macOS 26
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Show versions
+        run: |
+          mkdir -p "$OUT"
+          { sw_vers; xcodebuild -version; } 2>&1 | tee "$OUT/versions.txt"
+
+      - name: Take the DMG built above
+        uses: actions/download-artifact@v4
+        with:
+          name: SawTone-dmg
+          path: build
+
+      - name: Compile tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project SawTone.xcodeproj -scheme SawTone -destination 'platform=macOS,arch=arm64' -derivedDataPath build/dd 2>&1 | tee "$OUT/compile.txt" | grep -E "error:|\*\*" | sort -u
+
+      - name: System audio tests
+        timeout-minutes: 13
+        run: |
+          set -o pipefail
+          scripts/ci-audio.sh 2>&1 | tee "$OUT/audio.txt" | grep -E "error:|MEASURED|Executed|passed|failed|skipped|\*\*|ci-audio"
+
+      - name: Screenshots
+        timeout-minutes: 11
+        if: always()
+        run: |
+          mkdir -p "$OUT/shots"
+          swiftc -O scripts/ci-allow.swift -o /tmp/ci-allow
+          say -o /tmp/say.aiff "one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten"
+          open -n --env SAWTONE_DATA_DIR="$(mktemp -d)" /Applications/SawTone.app
+          { /tmp/ci-allow "the packaged app"; } 2>&1 | tee "$OUT/permission.txt"
+          (afplay /tmp/say.aiff &); sleep 6; screencapture -x "$OUT/shots/packaged.png"; killall SawTone; sleep 1
+          scripts/ci-screenshots.sh "$OUT/shots" 2>&1 | tee "$OUT/screenshots.txt"
+
+      - name: Publish report
+        if: always()
+        run: scripts/ci-report.sh "$OUT"

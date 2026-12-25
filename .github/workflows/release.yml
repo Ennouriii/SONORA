@@ -1,0 +1,57 @@
+name: Publish release
+
+# On another branch than main, the DMG in release/ becomes a pre-release to try. When it reaches main, that same upload
+# becomes the official release. A version that is already official is left alone.
+on:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+    paths:
+      - 'release/**'
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          DMG=$(find release -name 'SawTone-*.dmg' | sort -V | tail -1); [[ -n "$DMG" ]] || { echo "nothing to publish"; exit 0; }
+          VERSION=$(basename "$DMG" .dmg); VERSION=${VERSION#SawTone-}; SUM=$(sha256sum "$DMG" | cut -d' ' -f1)
+          state() { gh release view "v$VERSION" --json isPrerelease --jq .isPrerelease 2>/dev/null || true; }
+          if [[ "$(state)" == false ]]; then echo "v$VERSION is already published"; exit 0; fi
+          grep -q "$SUM" docs/STATUS.md || { echo "The DMG is not the tested one listed in docs/STATUS.md"; exit 1; }
+          # The part of the changelog about this version.
+          CHANGES=$(awk -v v="## $VERSION" 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md); [[ -n "$CHANGES" ]] || { echo "CHANGELOG.md says nothing about $VERSION"; exit 1; }
+          cat > notes.md <<NOTES
+          Download **SawTone-$VERSION.dmg** below. For macOS 14.4 or later, on Apple silicon or Intel. No audio driver needed.
+
+          1. Open the DMG and drag SawTone to Applications.
+          2. Open it. macOS blocks it the first time, because it is not notarized by Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+          3. Play something and click **Allow** when macOS asks for access to system audio.
+
+          $CHANGES
+
+          [What was tested, and what was not]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/STATUS.md) · [Troubleshooting]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/TROUBLESHOOTING.md)
+
+          SHA-256: \`$SUM\`
+          NOTES
+          if [[ "$(state)" == true ]]; then
+            mkdir -p there; gh release download "v$VERSION" --pattern '*.dmg' --dir there
+            if [[ "$(sha256sum there/*.dmg | cut -d' ' -f1)" == "$SUM" ]]; then
+              [[ "$GITHUB_REF_NAME" == main ]] && gh release edit "v$VERSION" --prerelease=false --latest --notes-file notes.md
+              echo "v$VERSION has this DMG"; exit 0
+            fi
+            gh release delete "v$VERSION" --cleanup-tag --yes
+          fi
+          KIND=--prerelease; [[ "$GITHUB_REF_NAME" == main ]] && KIND=--latest
+          gh release create "v$VERSION" "$DMG" --target "$GITHUB_SHA" --title "SawTone $VERSION" --notes-file notes.md $KIND

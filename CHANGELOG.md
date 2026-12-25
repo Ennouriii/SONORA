@@ -1,0 +1,21 @@
+# Changelog
+
+## 1.1.1
+
+**SONORA is now SawTone.** Your presets, headphones and settings move over at the first start, and exported preset files still open. macOS asks for the audio permission once more.
+
+- **Less delay.** A short test in the main window finds the fastest path to your output. On a MacBook Pro with M1 and wired headphones it is 8.3 ms, before about 65 ms.
+- **Far less CPU.** With the window open about a fifth of what 1.0.0 needed, measured on the test machines.
+- **6,033 headphones** instead of 60, and they can be chosen in the main window. Every output remembers its own.
+- **Equalizer and headphones have their own switch.** The curve shows the total as a bold line and the headphone correction as a thin one.
+- **Changing a preset keeps your headphones and effects.**
+- **Studio has five pages** instead of eleven: Sound, Apps, Headphones, Devices, Settings.
+- **Apps that go silent are fetched back.** macOS 26 sometimes stops passing on the sound of an app, or passes it on in pieces after the Mac was overloaded. SawTone notices and reconnects it.
+- **Check for Updates**, Help and Report a Problem are in the menus.
+- Removed: Audio Unit plugins.
+
+1.1.0 existed only as two test builds.
+
+## 1.0.0
+
+First version, under the name SONORA.
