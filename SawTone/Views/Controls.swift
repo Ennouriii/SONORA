@@ -127,8 +127,9 @@ struct HorizontalSlider: View {
         return logarithmic ? range.lowerBound * pow(range.upperBound / range.lowerBound, x) : range.lowerBound + x * (range.upperBound - range.lowerBound)
     }
     var body: some View {
-        GeometryReader { g in
-            let w = g.size.width - 12, x = 6 + w * position(value), origin = 6 + w * (range.contains(0) && !logarithmic ? position(0) : 0)
+        let v = value   // read in the body, so an outside change (choosing a preset) redraws the control
+        return GeometryReader { g in
+            let w = g.size.width - 12, x = 6 + w * position(v), origin = 6 + w * (range.contains(0) && !logarithmic ? position(0) : 0)
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.well).frame(height: 4).overlay(Capsule().strokeBorder(Theme.stroke.opacity(0.6)))
                 Capsule().fill(enabled ? Theme.accent : Theme.tertiary).frame(width: max(abs(x - origin), 0), height: 4).offset(x: min(x, origin))
@@ -141,7 +142,7 @@ struct HorizontalSlider: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded { if let reset { value = reset } })
         }
         .frame(height: 20).opacity(enabled ? 1 : 0.5)
-        .accessibilityElement().accessibilityLabel(label).accessibilityValue(format(value))
+        .accessibilityElement().accessibilityLabel(label).accessibilityValue(format(v))
         .accessibilityAdjustableAction { d in value = value(at: position(value) + (d == .increment ? 0.02 : -0.02)) }
     }
 }
@@ -160,10 +161,11 @@ struct VerticalFader: View {
     private var tint: Color { active ? Theme.accent : Theme.tertiary }
 
     var body: some View {
-        GeometryReader { g in
+        let v = value   // read in the body, so an outside change (choosing a preset) redraws the fader
+        return GeometryReader { g in
             ZStack {
-                Canvas { ctx, size in drawTrack(ctx, size) }
-                cap.position(x: g.size.width / 2, y: y(value, g.size.height))
+                Canvas { ctx, size in drawTrack(ctx, size, v) }
+                cap.position(x: g.size.width / 2, y: y(v, g.size.height))
             }
             .contentShape(Rectangle())
             .gesture(drag(height: g.size.height - 2 * Self.inset))
@@ -172,7 +174,7 @@ struct VerticalFader: View {
         .focusable().focused($focused).focusEffectDisabled()
         .onKeyPress(.upArrow) { bump(0.5) }.onKeyPress(.downArrow) { bump(-0.5) }.onKeyPress("0") { value = 0; return .handled }
         .help("Drag to set gain. Hold Shift for fine control, double-click for 0 dB.")
-        .accessibilityElement().accessibilityLabel(label).accessibilityValue(Format.db(value))
+        .accessibilityElement().accessibilityLabel(label).accessibilityValue(Format.db(v))
         .accessibilityAdjustableAction { _ = bump($0 == .increment ? 0.5 : -0.5) }
     }
 
@@ -180,7 +182,7 @@ struct VerticalFader: View {
         let fraction = CGFloat((range.upperBound - gain) / span)
         return Self.inset + (height - 2 * Self.inset) * fraction
     }
-    private func drawTrack(_ ctx: GraphicsContext, _ size: CGSize) {
+    private func drawTrack(_ ctx: GraphicsContext, _ size: CGSize, _ gain: Double) {
         let mid = size.width / 2, usable = size.height - 2 * Self.inset
         var ticks = Path()
         for i in 0...8 {
@@ -194,7 +196,7 @@ struct VerticalFader: View {
         ctx.stroke(ticks, with: .color(Theme.stroke), lineWidth: 1)
         let slot = Path(roundedRect: CGRect(x: mid - 2.5, y: 8, width: 5, height: size.height - 16), cornerRadius: 2.5)
         ctx.fill(slot, with: .color(Theme.well)); ctx.stroke(slot, with: .color(Theme.stroke), lineWidth: 1)
-        let now = y(value, size.height), zero = y(0, size.height)
+        let now = y(gain, size.height), zero = y(0, size.height)
         ctx.fill(Path(CGRect(x: mid - 1.5, y: min(now, zero), width: 3, height: abs(now - zero))), with: .color(tint))
     }
     private var cap: some View {
@@ -237,12 +239,13 @@ struct Knob: View {
     private func angle(_ p: Double) -> Angle { .degrees(-225 + 270 * p) }
 
     var body: some View {
-        ZStack {
-            Canvas { ctx, size in drawScale(ctx, size) }
+        let p = position   // read in the body, so an outside change redraws the knob
+        return ZStack {
+            Canvas { ctx, size in drawScale(ctx, size, p) }
             Circle().fill(LinearGradient(colors: [Theme.raised, Theme.panel], startPoint: .top, endPoint: .bottom))
                 .overlay(Circle().strokeBorder(focused ? Theme.accent : Theme.stroke))
                 .padding(9).shadow(color: .black.opacity(0.35), radius: 3, y: 2)
-            Capsule().fill(tint).frame(width: 3, height: 11).offset(y: -13).rotationEffect(angle(position) + .degrees(90))
+            Capsule().fill(tint).frame(width: 3, height: 11).offset(y: -13).rotationEffect(angle(p) + .degrees(90))
         }
         .frame(width: 62, height: 62).contentShape(Circle())
         .gesture(drag)
@@ -255,7 +258,7 @@ struct Knob: View {
         .accessibilityAdjustableAction { _ = step($0 == .increment ? 0.02 : -0.02) }
     }
 
-    private func drawScale(_ ctx: GraphicsContext, _ size: CGSize) {
+    private func drawScale(_ ctx: GraphicsContext, _ size: CGSize, _ p: Double) {
         let c = CGPoint(x: size.width / 2, y: size.height / 2), r = min(size.width, size.height) / 2 - 3
         func arc(_ a: Double, _ b: Double) -> Path {
             Path { $0.addArc(center: c, radius: r, startAngle: angle(min(a, b)), endAngle: angle(max(a, b)), clockwise: false) }
@@ -265,7 +268,7 @@ struct Knob: View {
             return CGPoint(x: c.x + cos(a) * radius, y: c.y + sin(a) * radius)
         }
         ctx.stroke(arc(0, 1), with: .color(Theme.well), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-        if abs(position - origin) > 0.002 { ctx.stroke(arc(origin, position), with: .color(tint), style: StrokeStyle(lineWidth: 3, lineCap: .round)) }
+        if abs(p - origin) > 0.002 { ctx.stroke(arc(origin, p), with: .color(tint), style: StrokeStyle(lineWidth: 3, lineCap: .round)) }
         if let detent {
             var mark = Path(); mark.move(to: point(detent, r - 4)); mark.addLine(to: point(detent, r + 3))
             ctx.stroke(mark, with: .color(Theme.secondary), lineWidth: 1.5)

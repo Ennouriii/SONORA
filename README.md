@@ -7,7 +7,7 @@ Music, films, calls, games — tuned to your ears and your headphones,<br>
 with no audio driver to install and nothing to restart.</p>
 
 <p align="center">
-  <a href="../../releases/tag/v1.1.1"><img src="docs/images/download.png" width="236" alt="Download SawTone 1.1.1 for macOS"></a>
+  <a href="../../releases/tag/v1.1.2"><img src="docs/images/download.png" width="236" alt="Download SawTone 1.1.2 for macOS"></a>
 </p>
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14.4%2B-24292f" alt="macOS 14.4 or later">
@@ -91,7 +91,7 @@ And if anything ever goes wrong with SawTone itself, the wiring is fail-safe: th
 
 ## Install
 
-1. [Download the DMG](../../releases/tag/v1.1.1), open it and drag SawTone to **Applications**.
+1. [Download the DMG](../../releases/tag/v1.1.2), open it and drag SawTone to **Applications**.
 2. Open SawTone. macOS blocks it the first time, because the app is not notarized by Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. ([Apple's instructions](https://support.apple.com/en-us/102445))
 3. Play something. macOS asks whether SawTone may record system audio. Click **Allow**.
 4. If a bar at the top of the window says that sound arrives late, click **Test**. It takes about half a minute.
@@ -171,6 +171,6 @@ xcodebuild test -project SawTone.xcodeproj -scheme SawTone -destination 'platfor
 
 Free to use, to learn from and to change, but **not to sell**: [PolyForm Noncommercial 1.0.0](LICENSE). If you want to use SawTone in a commercial product, please ask first.
 
-The headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License, © 2018–2022 Jaakko Pasanen), based on measurements by crinacle, oratory1990, Innerfidelity, Super Review, Rtings and [many others](SawTone/Resources/Licenses.txt). SawTone is not affiliated with Apple, eqMac or any headphone maker.
+The headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License, © 2018–2022 Jaakko Pasanen), based on measurements by crinacle, Innerfidelity, Super Review, ToneDeafMonk and [many others](SawTone/Resources/Licenses.txt). AutoEq's MIT license covers its code only and does not by itself license the underlying measurements; see [Licenses.txt](SawTone/Resources/Licenses.txt) for how the remaining sources are credited. SawTone is not affiliated with Apple, eqMac or any headphone maker.
 
-<p align="center"><i>SawTone 1.1.1 — made for personal, educational, non-commercial use.</i></p>
+<p align="center"><i>SawTone 1.1.2 — made for personal, educational, non-commercial use.</i></p>

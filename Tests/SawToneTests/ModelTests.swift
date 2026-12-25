@@ -63,10 +63,10 @@ final class ModelTests: XCTestCase {
         for bad in ["", "GraphicEQ: 20 -5; 21 -4", "Filter 1: ON XX Fc 1 Hz Gain 1 dB", "Filter 1: ON PK Fc 99999 Hz Gain 1 dB Q 1"] { XCTAssertThrowsError(try AutoEQParser.parse(bad, name: "x"), bad) }
     }
     func testBundledHeadphones() throws {
-        let db = HeadphoneDatabase.bundled; XCTAssertGreaterThan(db.models.count, 6000); XCTAssertEqual(Set(db.models.map(\.id)).count, db.models.count); XCTAssertTrue(db.license.contains("MIT")); XCTAssertTrue(db.license.contains("Jaakko Pasanen"))
+        let db = HeadphoneDatabase.bundled; XCTAssertEqual(db.models.count, 4738); XCTAssertEqual(Set(db.models.map(\.id)).count, db.models.count); XCTAssertTrue(db.license.contains("MIT")); XCTAssertTrue(db.license.contains("Jaakko Pasanen"))
         for m in db.models { let p = try XCTUnwrap(db.profile(m.id), m.name); XCTAssertEqual(p.filters.count, 10, m.name); XCTAssertTrue(p.preamp <= 0 && p.preamp > -30, m.name); XCTAssertTrue(p.filters.allSatisfy { (10...24000).contains($0.frequency) && abs($0.gain) <= 30 && $0.q > 0 }, m.name); XCTAssertFalse(m.source.isEmpty, m.name) }
         // Settings refer to a model by its ID, so it has to stay the same in every version.
-        let hd650 = try XCTUnwrap(db.models.first { $0.name == "Sennheiser HD 650" }); XCTAssertEqual(HeadphoneDatabase.bundled.profile(hd650.id)?.name, "Sennheiser HD 650"); XCTAssertNil(db.profile(UUID()))
+        let k612 = try XCTUnwrap(db.models.first { $0.name == "AKG K612 Pro" }); XCTAssertEqual(HeadphoneDatabase.bundled.profile(k612.id)?.name, "AKG K612 Pro"); XCTAssertNil(db.profile(UUID()))
     }
 
     // MARK: Presets, effects and headphones stay apart
@@ -90,7 +90,7 @@ final class ModelTests: XCTestCase {
     @MainActor func testChoosingPresetsInTheApp() throws {
         let m = AppModel(store: ConfigurationStore(folder: folder)); func id(_ key: String) throws -> UUID { try XCTUnwrap(m.presets.first { $0.factoryKey == key }?.id) }
         let headphone = HeadphoneSelection(enabled: true, profileID: HeadphoneDatabase.bundled.models[100].id); m.sound.headphone = headphone; m.effects.treble.enabled = true
-        for p in m.presets { m.applyPreset(p.id); XCTAssertEqual(m.sound.headphone, headphone, p.name); XCTAssertTrue(m.effects.treble.enabled, p.name); XCTAssertFalse(m.isPresetModified, p.name) }
+        for p in m.presets { m.applyPreset(p.id); XCTAssertEqual(m.sound.headphone, headphone, p.name); XCTAssertTrue(m.effects.treble.enabled, p.name); XCTAssertFalse(m.isPresetModified, p.name); XCTAssertEqual(m.sound.eq.bands(.left).map(\.gain), p.eq.validated().bands(.left).map(\.gain), p.name); XCTAssertEqual(m.sound.eq.preamp, p.eq.validated().preamp, p.name) }
         XCTAssertEqual(m.selectedHeadphone?.name, HeadphoneDatabase.bundled.models[100].name)
         m.applyPreset(try id("podcast")); XCTAssertEqual(Set(m.effectsFromPreset), ["Voice", "Compressor"])
         m.effects.compressor.enabled = false; XCTAssertTrue(m.isPresetModified); XCTAssertEqual(m.effectsFromPreset, ["Voice"])
@@ -312,7 +312,7 @@ final class ModelTests: XCTestCase {
     }
     func testHeadphoneSearch() {
         let all = HeadphoneDatabase.bundled.models; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
-        XCTAssertTrue(HeadphoneList.matches(all, "7506 sony").contains { $0.name == "Sony MDR-7506" }, "any order")
+        XCTAssertTrue(HeadphoneList.matches(all, "k612 akg").contains { $0.name == "AKG K612 Pro" }, "any order")
         let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
     }
     func testMeasuredSetupIsUsedOnItsDeviceOnly() {

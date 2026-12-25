@@ -6,9 +6,11 @@ Required Notice: Copyright 2026 Ennouriii (https://github.com/Ennouriii)
 
 HEADPHONE PROFILES
 
-The headphone profiles come from AutoEQ (https://github.com/jaakkopasanen/AutoEq), computed from measurements by crinacle, Innerfidelity, oratory1990, Super Review, Rtings, ToneDeafMonk, Kuulokenurkka, Hi End Portable, HypetheSonics, Regan Cipher, Jaytiss, Headphone.com Legacy, Filk, Harpo, kr0mka, Fahryst, RikudouGoku, DHRME, Kazi, freeryder05, Auriculares Argentina, Bakkwatan and Ted's Squig Hoard.
+The headphone profiles come from AutoEQ (https://github.com/jaakkopasanen/AutoEq), computed from measurements by crinacle, Innerfidelity, Super Review, ToneDeafMonk, Kuulokenurkka, Hi End Portable, HypetheSonics, Regan Cipher, Jaytiss, Headphone.com Legacy, Filk, Harpo, kr0mka, Fahryst, RikudouGoku, DHRME, Kazi, freeryder05, Auriculares Argentina, Bakkwatan and Ted's Squig Hoard.
 
-They are used under this license:
+The MIT License below covers the AutoEQ software. The AutoEq project states that this license does not grant rights in the underlying third-party measurements or in results derived from them, and most of the measurers above have not published redistribution terms for such derived profiles. SawTone therefore distributes these profiles free of charge for noncommercial use only, with the measurer named on each profile, and will remove any profile at its measurer's request. The repository's docs/audit/ folder records the provenance audit behind this notice, including the profiles excluded from earlier releases at the maintainer's direction.
+
+The AutoEQ software is used under this license:
 
 MIT License
 

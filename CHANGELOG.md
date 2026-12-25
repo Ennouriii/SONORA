@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- **Headphone correction: two sources removed.** Profiles measured by Rtings (562) and oratory1990 (733) are no longer included, because their measurement terms do not permit redistribution. 4,738 profiles from 21 other sources remain. A record of every removed profile is in `docs/audit/` in the repository.
+- **Preset changes now move the sliders.** Selecting a preset immediately updates the equalizer bands, faders and preamp on screen, not only after you touch a control by hand.
+
 ## 1.1.1
 
 **SONORA is now SawTone.** Your presets, headphones and settings move over at the first start, and exported preset files still open. macOS asks for the audio permission once more.
