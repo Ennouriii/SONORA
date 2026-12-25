@@ -16,6 +16,8 @@ with no audio driver to install and nothing to restart.</p>
 </p>
 <p align="center">Free for personal and educational use · No account · No tracking · No network code</p>
 
+<p align="center"><b>Current stable release: SawTone 1.1.4.</b> Development builds are not releases — see <a href="#build-it-yourself">Build it yourself</a>.</p>
+
 <p align="center"><img src="docs/images/main.png" width="520" alt="The SawTone window: volume and balance, separate switches for the equalizer and the headphone correction, the combined curve, and ten faders"></p>
 <p align="center"><i>The main window: two sound rows with their own switches, a bold total curve, a thin headphone line, and ten faders.</i></p>
 
@@ -23,7 +25,7 @@ with no audio driver to install and nothing to restart.</p>
 
 ## Why SawTone
 
-- **Your headphones, corrected.** Pick your model from 6,033 included profiles and hear it the way it was measured to sound — automatically, for every output you use.
+- **Your headphones, corrected.** Pick your model from 4,738 included profiles and hear it the way it was measured to sound — automatically, for every output you use.
 - **Fast when it matters.** A built-in test finds the quickest path to your output. On a MacBook Pro with M1 and wired headphones, SawTone adds **8.3 ms** instead of about 65 ms.
 - **It watches over your sound.** If macOS ever stops delivering an app — or delivers it damaged — SawTone notices within about a second and reconnects it. No silence you have to diagnose.
 - **Nothing to install.** SawTone uses the system-audio taps built into macOS. No driver, no administrator password, no restart. Quit the app and your Mac plays natively again.
@@ -31,15 +33,15 @@ with no audio driver to install and nothing to restart.</p>
 
 ## Made for your headphones
 
-Every headphone has its own character. SawTone evens it out with correction profiles measured from real headphones — **6,033 models** from the AutoEQ project, ready to pick.
+Every headphone has its own character. SawTone evens it out with correction profiles measured from real headphones — **4,738 models** from the AutoEQ project, ready to pick.
 
 - Each output **remembers its own headphone choice**: plug in your headphones and the correction is there; switch to speakers and it is gone.
 - The equalizer and the headphone correction have **separate switches**, so you can hear exactly what each one does.
 - On the graph, the **bold line is the total** you hear; the thin line is the headphone correction alone.
 - Your headphone isn't listed? Import a `ParametricEQ.txt` file from AutoEQ, or build a profile of your own.
 
-<p align="center"><img src="docs/images/headphones.png" width="820" alt="Studio, Headphones page: a searchable list of 6,033 models with the correction curve"></p>
-<p align="center"><i>6,033 headphone profiles, searchable. Each output keeps its own.</i></p>
+<p align="center"><img src="docs/images/headphones.png" width="820" alt="Studio, Headphones page: a searchable list of 4,738 models with the correction curve"></p>
+<p align="center"><i>4,738 headphone profiles, searchable. Each output keeps its own.</i></p>
 
 ## A studio in five pages
 
@@ -49,7 +51,7 @@ Open **Studio** when you want more. Five pages, and the small window stays your 
 |---|---|
 | **Sound** | Ten-band equalizer, effects, live spectrum, levels and spatial simulation |
 | **Apps** | Volume, mute and presets per app — or leave an app out entirely |
-| **Headphones** | 6,033 profiles, custom profiles, per-output memory |
+| **Headphones** | 4,738 profiles, custom profiles, per-output memory |
 | **Devices** | Output routing, device profiles and automation rules |
 | **Settings** | Shortcuts, appearance, startup, backups |
 
@@ -95,6 +97,8 @@ And if anything ever goes wrong with SawTone itself, the wiring is fail-safe: th
 2. Open SawTone. macOS blocks it the first time, because the app is not notarized by Apple. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. ([Apple's instructions](https://support.apple.com/en-us/102445))
 3. Play something. macOS asks whether SawTone may record system audio. Click **Allow**.
 4. If a bar at the top of the window says that sound arrives late, click **Test**. It takes about half a minute.
+
+Updating from an older version: replace the app in **Applications** the same way — your presets, headphones and settings are kept. You can verify a download by comparing its SHA-256 with the value on the [release page](../../releases/tag/v1.1.4) and in [Compatibility and test results](docs/STATUS.md).
 
 That's all — no driver, no restart, no account.
 
@@ -144,7 +148,7 @@ That can happen on macOS 26 after an app stutters: macOS stops delivering its so
 It is built for them, but not tested with them yet. Bluetooth adds its own delay, which no app can remove. AirPlay outputs often cannot be processed by tapped apps at all, SawTone included. What was tested — and what was not — is listed honestly in <a href="docs/STATUS.md">Compatibility and test results</a>.
 </details>
 <details><summary><b>My headphones are not in the list.</b></summary><br>
-Import a <code>ParametricEQ.txt</code> file from <a href="https://github.com/jaakkopasanen/AutoEq">AutoEQ</a> with the button next to the headphone name, or build a profile of your own in Studio → Headphones.
+Import a <code>ParametricEQ.txt</code> file from <a href="https://github.com/jaakkopasanen/AutoEq">AutoEQ</a> with the import button next to the headphone name, create one with the **New Profile** button in the headphone picker, or build a profile of your own in Studio → Headphones.
 </details>
 <details><summary><b>I used SONORA. What happens to my settings?</b></summary><br>
 SONORA is the old name. SawTone takes over your presets, headphones and settings when it first starts, and opens preset files that SONORA exported. macOS asks for the permission once more. You can then delete SONORA.
@@ -157,7 +161,7 @@ Something not working? See [Troubleshooting](docs/TROUBLESHOOTING.md) or [report
 
 ## Build it yourself
 
-A native app in Swift, SwiftUI and Core Audio, with a real-time audio engine in C++. Open `SawTone.xcodeproj` in Xcode 16 or later and press Run, or:
+A native app in Swift, SwiftUI and Core Audio, with a real-time audio engine in C++. Apps built this way are development builds for testing only; the official stable downloads are the versioned releases on the [releases page](../../releases). Open `SawTone.xcodeproj` in Xcode 16 or later and press Run, or:
 
 ```bash
 scripts/build-dmg.sh                 # universal app, packaged as build/SawTone-<version>.dmg
