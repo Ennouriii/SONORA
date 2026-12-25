@@ -33,7 +33,7 @@ for name, link in re.findall(r"^- \[(.+?)\]\(\./(.+)\)\s*$", (root / "README.md"
 lines.sort(key=lambda l: l.split("\t")[0].casefold())
 assert len({l.split("\t")[0] for l in lines}) == len(lines) and set(ids) <= {l.split("\t")[0] for l in lines}
 people = sorted(sources, key=lambda s: -sources[s])
-target.write_text(f"Correction profiles ({len(lines):,}) from the AutoEQ project (https://github.com/jaakkopasanen/AutoEq), "
+target.write_text(f"Correction profiles ({len(lines):,}) from the AutoEQ project (https://github.com/jaakkopasanen/AutoEq, MIT License, Copyright (c) 2018-2022 Jaakko Pasanen), "
                   f"computed from measurements by {', '.join(people[:-1])} and {people[-1]}. "
                   "AutoEq's MIT license covers its code only and does not by itself license the underlying measurements; see Licenses.txt.\n" + "\n".join(lines) + "\n")
 print(len(lines), "profiles,", target.stat().st_size, "bytes")

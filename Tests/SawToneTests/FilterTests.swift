@@ -96,7 +96,7 @@ final class FilterTests: XCTestCase {
         XCTAssertEqual(run(.init(name: "A", gain: -3, processing: .direct)), -3, accuracy: 0.03); XCTAssertLessThan(run(.init(name: "A", muted: true)), -120)
     }
     func testHeadphoneCorrectionMatchesItsCurve() {
-        let hp = HeadphoneDatabase.bundled.models.first { $0.name == "Sennheiser HD 650" }.flatMap { HeadphoneDatabase.bundled.profile($0.id) }!; var s = SoundProfile(); s.headphone = .init(enabled: true, profileID: hp.id)
+        let hp = HeadphoneDatabase.bundled.models.first { $0.name == "AKG K612 Pro" }.flatMap { HeadphoneDatabase.bundled.profile($0.id) }!; var s = SoundProfile(); s.headphone = .init(enabled: true, profileID: hp.id)
         for f in [40.0, 300, 3000, 9000] { let rig = KernelRig(); rig.set(params(s, master: noLimiter, headphone: hp)); let x = sine(f); XCTAssertEqual(level(rig.run(x, x).0, f), FrequencyResponse.correction(hp, at: [f], sampleRate: 48000)[0], accuracy: 0.03) }
     }
     func testRenderPerformance() {
