@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- **New Profile in the main window.** The headphone picker in the main window now has the New Profile button under its search field, as well as on the Studio Headphones page.
+
 ## 1.1.3
 
 - **New Profile button.** On the Headphones page, next to Import AutoEQ Profile. It creates a blank profile of your own: name it, then set its preamp and filters. It is saved like imported and copied profiles.
