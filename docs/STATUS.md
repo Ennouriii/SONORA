@@ -90,6 +90,7 @@ After the whole Mac stutters for a moment, a tap can also deliver every buffer w
 
 | Version | SHA-256 |
 |---|---|
+| SawTone 1.1.4 | `43dad1cf809ea4794305e35d373f9494523f1d1d5334f777e0c25dddb7d7bb66` |
 | SawTone 1.1.3 | `7f8ff808b73f50ae1b6ded04b5b66661a9fdb357aa76f50f7c711c408aa7937b` |
 | SawTone 1.1.2 | `2665ba994b5f8c9faf179a31b4172e97d97d05a757ce4bfdba9f4c6c0f37131f` |
 | SawTone 1.1.1 | `def928824e5c36063cf39670bd5895c01af064c44db0257a5243af730f8b14c4` |
