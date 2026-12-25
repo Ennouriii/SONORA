@@ -407,6 +407,14 @@ final class AppModel {
         if !problems.isEmpty { message = .init(title: "Some profiles could not be imported", body: problems.joined(separator: "\n")) }
     }
 
+    /// A blank profile of one's own, ready to name and fill with filters on the Headphones page.
+    func newHeadphoneProfile() {
+        var name = "New profile", suffix = 2
+        while headphones.contains(where: { $0.name == name }) { name = "New profile \(suffix)"; suffix += 1 }
+        let p = HeadphoneProfile(name: name, source: "Custom", preamp: 0, filters: [.init(kind: .peaking, frequency: 1000, gain: 0, q: 1)])
+        headphones.append(p); sound.headphone = .init(enabled: true, profileID: p.id)
+    }
+
     func importImpulse(_ url: URL) {
         do {
             _ = try ImpulseResponse.load(url, sampleRate: engineInfo.sampleRate, normalize: false)     // validate before copying

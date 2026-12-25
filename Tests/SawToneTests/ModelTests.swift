@@ -110,6 +110,16 @@ final class ModelTests: XCTestCase {
         plug("bluetooth", .bluetooth); XCTAssertEqual(m.sound.headphone, buds); m.sound.headphone.enabled = false
         plug("built-in", .builtIn); plug("bluetooth", .bluetooth); XCTAssertEqual(m.sound.headphone, .init(enabled: false, profileID: all[20].id), "switched off stays off")
     }
+    @MainActor func testNewHeadphoneProfile() {
+        let m = AppModel(store: ConfigurationStore(folder: folder))
+        m.newHeadphoneProfile()
+        XCTAssertEqual(m.headphones.count, 1)
+        let p = m.headphones[0]
+        XCTAssertEqual(p.name, "New profile"); XCTAssertEqual(p.source, "Custom"); XCTAssertEqual(p.preamp, 0)
+        XCTAssertEqual(p.filters, [.init(kind: .peaking, frequency: 1000, gain: 0, q: 1)])
+        XCTAssertEqual(m.sound.headphone, .init(enabled: true, profileID: p.id)); XCTAssertEqual(m.selectedHeadphone?.id, p.id)
+        m.newHeadphoneProfile(); XCTAssertEqual(m.headphones[1].name, "New profile 2"); XCTAssertEqual(m.selectedHeadphone?.id, m.headphones[1].id)
+    }
     func testLicensesAreInTheApp() async {
         let text = await AboutPanel.text; XCTAssertTrue(text.contains("PolyForm Noncommercial")); XCTAssertTrue(text.contains("Copyright (c) 2018-2022 Jaakko Pasanen")); XCTAssertTrue(text.contains("Permission is hereby granted"))
     }

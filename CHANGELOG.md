@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- **New Profile button.** On the Headphones page, next to Import AutoEQ Profile. It creates a blank profile of your own: name it, then set its preamp and filters. It is saved like imported and copied profiles.
+
 ## 1.1.2
 
 - **Headphone correction: two sources removed.** Profiles measured by Rtings (562) and oratory1990 (733) are no longer included, because their measurement terms do not permit redistribution. 4,738 profiles from 21 other sources remain. A record of every removed profile is in `docs/audit/` in the repository.

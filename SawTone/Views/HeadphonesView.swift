@@ -7,6 +7,7 @@ struct HeadphonesView: View {
     var body: some View {
         @Bindable var model = model
         Page(title: "Headphones", actions: {
+            Button("New Profile") { model.newHeadphoneProfile() }.buttonStyle(QuietButton()).help("Creates a blank profile with one filter, ready to name and adjust")
             Button("Import AutoEQ Profile…") { model.chooseHeadphoneFiles() }.buttonStyle(QuietButton())
         }) {
             HStack(alignment: .top, spacing: 14) {
