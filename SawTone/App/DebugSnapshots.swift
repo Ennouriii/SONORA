@@ -16,12 +16,16 @@ final class UnboundWindow: NSWindow {
         Task {
             let model = delegate.model
             if let rock = model.presets.first(where: { $0.factoryKey == "rock" }) { model.applyPreset(rock.id) }
-            if let h = HeadphoneDatabase.bundled.models.first(where: { $0.name == "Sony MDR-7506" }) { model.sound.headphone = .init(enabled: true, profileID: h.id) }
+            if let h = HeadphoneDatabase.bundled.models.first(where: { $0.name == "AKG K612 Pro" }) { model.sound.headphone = .init(enabled: true, profileID: h.id) }
             let main = delegate.showMainWindow(); main.setContentSize(CompactView.size)
             await wait(4); model.declineLatencyOffer(); await wait(3); save(main, folder, "main")
             model.settings.latencyAsked = []; await wait(1); save(main, folder, "main-latency-offer")
             for p in SoundPage.allCases { model.soundPage = p; let w = delegate.showStudio(.sound); await wait(1.5); save(w, folder, "studio-sound-\(p.rawValue)") }
             for s in AppSection.allCases where s != .sound { let w = delegate.showStudio(s); await wait(1.5); save(w, folder, "studio-\(s.rawValue)") }
+            // A preset chosen while the equalizer page is on screen must move the faders.
+            model.soundPage = .equalizer; model.resetEqualizer(); let eqw = delegate.showStudio(.sound); await wait(1.5); save(eqw, folder, "preset-faders-before")
+            if let rock = model.presets.first(where: { $0.factoryKey == "rock" }) { model.applyPreset(rock.id) }
+            await wait(1.5); save(eqw, folder, "preset-faders-after")
             // The list of models, moved the way a dragged scroll bar does, and as it opens from the small window.
             let page = delegate.showStudio(.headphones); await wait(1)
             if let list = longList(in: page.contentView), let rows = list.documentView {

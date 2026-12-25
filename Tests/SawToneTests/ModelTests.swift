@@ -90,7 +90,7 @@ final class ModelTests: XCTestCase {
     @MainActor func testChoosingPresetsInTheApp() throws {
         let m = AppModel(store: ConfigurationStore(folder: folder)); func id(_ key: String) throws -> UUID { try XCTUnwrap(m.presets.first { $0.factoryKey == key }?.id) }
         let headphone = HeadphoneSelection(enabled: true, profileID: HeadphoneDatabase.bundled.models[100].id); m.sound.headphone = headphone; m.effects.treble.enabled = true
-        for p in m.presets { m.applyPreset(p.id); XCTAssertEqual(m.sound.headphone, headphone, p.name); XCTAssertTrue(m.effects.treble.enabled, p.name); XCTAssertFalse(m.isPresetModified, p.name) }
+        for p in m.presets { m.applyPreset(p.id); XCTAssertEqual(m.sound.headphone, headphone, p.name); XCTAssertTrue(m.effects.treble.enabled, p.name); XCTAssertFalse(m.isPresetModified, p.name); XCTAssertEqual(m.sound.eq.bands(.left).map(\.gain), p.eq.validated().bands(.left).map(\.gain), p.name); XCTAssertEqual(m.sound.eq.preamp, p.eq.validated().preamp, p.name) }
         XCTAssertEqual(m.selectedHeadphone?.name, HeadphoneDatabase.bundled.models[100].name)
         m.applyPreset(try id("podcast")); XCTAssertEqual(Set(m.effectsFromPreset), ["Voice", "Compressor"])
         m.effects.compressor.enabled = false; XCTAssertTrue(m.isPresetModified); XCTAssertEqual(m.effectsFromPreset, ["Voice"])
@@ -312,7 +312,7 @@ final class ModelTests: XCTestCase {
     }
     func testHeadphoneSearch() {
         let all = HeadphoneDatabase.bundled.models; XCTAssertEqual(HeadphoneList.matches(all, "").count, all.count)
-        XCTAssertTrue(HeadphoneList.matches(all, "7506 sony").contains { $0.name == "Sony MDR-7506" }, "any order")
+        XCTAssertTrue(HeadphoneList.matches(all, "k612 akg").contains { $0.name == "AKG K612 Pro" }, "any order")
         let one = all[7]; XCTAssertTrue(HeadphoneList.matches(all, one.name.lowercased()).contains { $0.id == one.id }); XCTAssertTrue(HeadphoneList.matches(all, "no such headphone").isEmpty)
     }
     func testMeasuredSetupIsUsedOnItsDeviceOnly() {
