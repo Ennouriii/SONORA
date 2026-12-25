@@ -1,42 +1,48 @@
 # Compatibility, test results and open points
 
-Each version is built and tested on GitHub-hosted Macs: macOS 15.8.3 and 26.7.3, Apple M2 Pro virtual machines, Apple's virtual sound device, no additional audio driver installed. The app under test is the one inside the DMG.
+Each version is built and tested on GitHub-hosted Macs: macOS 15.8.3 and 26.7.3, Apple M1 virtual machines, Apple's virtual sound device, no additional audio driver installed. The app under test is the one inside the DMG. The figures here are for 1.1.1.
 
-## Measured there
+## On a real Mac
 
-A test sound is played by Apple's `afplay`. The test listens to the player and to SawTone at the same time and compares them. Figures are for 1.1.0 test build 2, unless noted.
+One set of measurements, taken with the app's own latency test on a MacBook Pro 13" with M1, macOS 26.7.3 and wired headphones at 48 kHz. It ran in the last test build, which used the same routes as 1.1.1. Every setup played cleanly.
+
+| Route | Buffer | Delay SawTone adds |
+|---|---|---|
+| Standard (used before the latency test) | 512 frames | 67.5 ms |
+| Standard | 128 frames | 51.5 ms |
+| Direct | 256 frames | 13.6 ms |
+| **Direct (what the quick test chooses there)** | **128 frames** | **8.3 ms** |
+| Direct | 64 frames | 5.6 ms |
+| Direct | 32 frames | 4.3 ms |
+
+Most of the delay on the standard route is a safety margin that macOS sets and an app cannot change.
+
+## On the test machines
+
+A test sound is played by Apple's `afplay`. The test listens to the player and to SawTone at the same time and compares them.
 
 | | macOS 15.8 | macOS 26.7 |
 |---|---|---|
 | +12 dB and −18 dB at 1 kHz, on system audio | within 0.01 dB | within 0.01 dB |
 | All ten bands at ±6 and ±24 dB, 44.1 to 192 kHz (offline) | within 0.02 dB | same code |
-| 40 s run, interruptions caused by SawTone | 0 | 0 in most runs, 1 in some |
+| 40 s run, interruptions caused by SawTone | 0 in this run | 0 in this run |
 | Standard route, 512 frames (default) | 65.5 ms scheduled, click heard after 78 ms | 65.5 ms scheduled, click heard after 68 ms |
-| Standard route, 128 frames | 49.5 ms scheduled, click heard after 54 ms | 49.5 ms scheduled, click heard after 51 ms |
-| CPU in the background | 0.8 to 0.9 % of one core, 63 MB | 0.7 to 1.0 %, 81 MB |
-| CPU with the main window open (14.9 % in 1.0.0) | 2.5 to 3.5 % | 1.2 to 2.0 % |
-| Recovery when the audio callback stops | 2.1 s | 2.1 s |
+| CPU in the background | 0.8 % | 0.6 % |
+| CPU with the main window open (14.9 % in 1.0.0) | 2.4 % of one core | 1.5 % of one core |
+| Recovery when the audio callback stops | 2.06 s | 2.09 s |
+| Sound again after a pause of five minutes or more | processed after 383 ms | processed after 261 ms |
 | Quitting | 0.05 s | 0.05 s |
 
-The delay is mostly a safety margin macOS sets for the device. On a real Mac it can differ.
-
-### Short routes
-
-| | macOS 15.8 | macOS 26.7 |
-|---|---|---|
-| Direct, 128 frames, limiter included | 54 ms | 8.9 ms |
-| Split, 256 frames, limiter included | 67 to 70 ms | 17 to 22 ms |
-| Split, 64 frames, limiter included | not clean | 7.3 to 8.8 ms, not always clean |
-
-These virtual Macs lose a buffer now and then on the short routes: 2 to 20 times in 25 seconds at 128 frames. The latency test therefore picks a different setup from run to run, and sometimes none. Only a measurement on a real Mac tells what is possible there. Until one is chosen, SawTone uses the standard route with 512 frames.
+These virtual Macs lose a buffer now and then on the short routes, above all on macOS 26. The latency test therefore picks a different setup from run to run there, and sometimes stays with the standard one. Only a measurement on a real Mac tells what is possible on it.
 
 ### Apps that stutter
 
-One of two playing apps is stopped for 50 to 400 ms, four times on each setup.
+One of two playing apps is stopped for 50 to 400 ms, four times on each of four setups.
 
-- **macOS 15.8:** the app came back by itself every time, on all four setups.
-- **macOS 26.7:** macOS often stops delivering the app. In the last run SawTone had to fetch it back 5 of 8 times on the two short routes, and it was heard again after 2.2 to 7 seconds. The standard route was checked by the latency test only: 2 of 2 losses, back within 2 seconds.
-- **Reconnections without a clear reason:** once in that run, while apps were starting and stopping. A reconnection is a short click.
+- **macOS 15.8:** the app came back by itself every time, within 0.4 seconds.
+- **macOS 26.7:** macOS often stops delivering the app's sound afterwards. In this run, 10 of the 16 stops needed fetching back, and every app was back within 6.1 seconds. Fetching an app back is a short click.
+
+After the whole Mac stutters for a moment, a tap can also deliver every buffer with a piece missing. SawTone compares what it received with what a newly opened tap receives, waveform by waveform, and reconnects when they differ. In the stall test on macOS 26.7 in this run, the sound was whole again within 1.4 seconds.
 
 ## What was tested
 
@@ -45,20 +51,19 @@ One of two playing apps is stopped for 50 to 400 ms, four times on each setup.
 | System-wide EQ, bypass, mute | Real system audio |
 | Per-app volume, mute, own preset, exclusion | Real system audio |
 | Output device change, sample-rate change, watchdog, start and stop | Real system audio, virtual devices |
-| Restart after a crash, quitting while the permission dialog is open, pausing without sound | Real app |
-| Audio Unit hosting | Apple's low-pass filter on real system audio |
+| Latency test, and the setups it chooses | Real system audio |
+| Restart after a crash, permission dialog, pausing without sound | Real app |
 | Effects, limiter, spatial audio, convolution, headphone correction | Generated signals, offline |
-| Presets, storage, migration, backups, AutoEQ import, automation rules | Unit tests |
-| Windows and menu bar | Screenshots with live audio, reviewed by eye |
+| Presets, storage, taking over SONORA's settings, backups, AutoEQ import, automation rules | Unit tests |
+| Windows and menu bar, dark and light | Screenshots with live audio, reviewed by eye |
 
 ## Not tested
 
-- Physical speakers, wired headphones, Bluetooth, USB, HDMI and AirPlay. Other tap-based equalizers report that AirPlay often cannot be processed.
+- Physical speakers, Bluetooth, USB, HDMI and AirPlay. Other equalizers built on system-audio taps report that AirPlay often cannot be processed.
 - Intel Macs. The app contains an Intel version, but only the Apple silicon version has been run.
 - macOS versions other than 15.8 and 26.7.
 - Sleep and wake, open at login, notifications and global shortcuts.
-- The latency test and the CPU use on a real Mac.
-- Third-party plugins and AUv3 plugins.
+- CPU use of 1.1.1 on a real Mac.
 - Every control by hand. Buttons and menus were checked in code and on screenshots, not clicked through.
 
 ## Compatibility
@@ -76,13 +81,14 @@ One of two playing apps is stopped for 50 to 400 ms, four times on each setup.
 ## Not included
 
 - **Notarization.** Needs a paid Apple Developer account. macOS therefore asks for confirmation at the first start, and asks for the audio permission again after an update.
+- **Audio Unit plugins.** 1.0.0 could host them. They were removed in 1.1.1.
 - **Surround processing.** Sources are mixed to stereo. Virtual surround is a simulation, not Dolby Atmos.
-- **More bundled headphones.** 60 models are included. Others can be imported as AutoEQ `ParametricEQ.txt` files.
-- **Automatic updates.** SawTone has no network code.
+- **Automatic updates.** SawTone has no network code. *Check for Updates* opens the download page.
 - **Sound during the first moments.** After five silent minutes, up to half a second plays unprocessed while the engine resumes.
 
-SHA-256 of `release/SawTone-1.0.0.dmg`: `be40f02203d4058224d46e1bef383e60ee74d803263306d36202a58364f1cfad`
+## Downloads
 
-SHA-256 of `test-builds/SawTone-1.1.0-test1.dmg`: `0a296b11c7aa00d83fce4e6913838d46fd8b2b96e9f0e7dcf3eb7a7a6ba104ef`. Its *Measure Latency…* is not reliable on macOS 26. Use test build 2.
-
-SHA-256 of `test-builds/SawTone-1.1.0-test2.dmg`: `79dde40e7883ca025ebbd04cf298bbd5044c31cd0f9532d62060aa039f678263`, built from `1b50d06`. Audio tests passed: 18 of 18 on macOS 15.8, 17 of 18 on macOS 26.7 (the reconnection above).
+| Version | SHA-256 |
+|---|---|
+| SawTone 1.1.1 | `def928824e5c36063cf39670bd5895c01af064c44db0257a5243af730f8b14c4` |
+| SONORA 1.0.0 | `be40f02203d4058224d46e1bef383e60ee74d803263306d36202a58364f1cfad` |
