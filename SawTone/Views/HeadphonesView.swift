@@ -48,6 +48,8 @@ struct HeadphoneList: View {
         let all = HeadphoneDatabase.bundled.models, mine = Self.matches(model.headphones.map(\.model), search), included = Self.matches(all, search)
         VStack(spacing: 10) {
             TextField("Search \(all.count.formatted()) models", text: $search).textFieldStyle(.roundedBorder).controlSize(.small).focused($searching)
+            // In picker form (the main window popover) profiles are chosen here, so a new one can also start here.
+            if startsInSearch { Button("New Profile") { model.newHeadphoneProfile(); chosen() }.buttonStyle(QuietButton()).help("Creates a blank profile with one filter, ready to name and adjust").frame(maxWidth: .infinity, alignment: .leading) }
             // The chosen model stands first instead of being scrolled to: macOS 15 shows nothing after a jump that far.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
